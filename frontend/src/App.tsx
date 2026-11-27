@@ -15,9 +15,26 @@ export default function App() {
   const sim = useSimulation();
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
 
+  /**
+   * 放置临时路障：同一位置 1 m 内不重复堆叠，最多保留 12 个（超出丢弃最早的一个）。
+   * 返回是否真的放下了，便于调用处给出反馈。
+   */
+  const handleObstacleAt = (x: number, y: number): boolean => {
+    if (obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < 1.0)) return false;
+    sim.addObstacle(x, y);
+    setObstacles((prev) => [...prev, { x, y, radius: 1.5 }].slice(-12));
+    return true;
+  };
+
+  /** 控制条按钮：从 (75,30) 起在附近找一个没被占的点，保证每次点击都有可见反馈（间距 3 m 免重叠） */
   const handleObstacle = () => {
-    sim.addObstacle();
-    setObstacles((prev) => [...prev, { x: 75, y: 30, radius: 1.5 }]);
+    const cands: [number, number][] = [
+      [75, 30], [75, 33], [75, 27], [78, 30], [72, 30],
+      [78, 33], [72, 33], [78, 27], [72, 27], [75, 36],
+      [81, 30], [75, 24], [69, 30],
+    ];
+    const free = cands.find(([x, y]) => !obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < 1.0));
+    if (free) handleObstacleAt(free[0], free[1]);
   };
 
   const handleReset = () => {
@@ -30,7 +47,7 @@ export default function App() {
       <header className="app-header">
         <div className="title-block">
           <h1>校园共享电动车移动集群充电仿真系统</h1>
-          <div className="subtitle">监控平台 · R1.3 前端最小闭环</div>
+          <div className="subtitle">监控平台 · 前端完整版（R4.1–R4.3）</div>
         </div>
         <div className="mode-banner">仿真模式 · 模拟车辆数据</div>
         <div className="header-meta">
@@ -52,6 +69,7 @@ export default function App() {
             robot={sim.state.robot}
             tasks={sim.state.tasks}
             obstacles={obstacles}
+            onPlaceObstacle={handleObstacleAt}
           />
         </div>
 

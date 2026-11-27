@@ -21,7 +21,7 @@ export interface SimulationController {
   resume: () => void;
   reset: () => void;
   setSpeed: (speed: number) => void;
-  addObstacle: () => void;
+  addObstacle: (x?: number, y?: number) => void;
 }
 
 function describeError(e: unknown): string {
@@ -204,9 +204,9 @@ export function useSimulation(): SimulationController {
     else void runControl(() => api.setSpeed(speed), true);
   }, [runControl]);
 
-  const addObstacle = useCallback(() => {
-    if (useMockData) mockRef.current?.addObstacle();
-    else void runControl(() => api.addObstacle({ x: 75, y: 30, radius: 1.5 }), false);
+  const addObstacle = useCallback((x = 75, y = 30) => {
+    if (useMockData) mockRef.current?.addObstacle(x, y);
+    else void runControl(() => api.addObstacle({ x, y, radius: 1.5 }), false);
   }, [runControl]);
 
   return {

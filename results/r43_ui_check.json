@@ -1,0 +1,93 @@
+{
+  "record_id": "r43_ui_check_20261127",
+  "data_nature": "仿真模式·模拟车辆数据",
+  "project": "校园共享电动车移动集群充电仿真系统",
+  "stage": "P4 / R4.3 演示控制与日志导出",
+  "tested_at": "2026-11-27T16:48+08:00",
+  "environment": {
+    "host": "Windows LAPTOP-JP77192N",
+    "browser": "Edge 158.0.4370.33 (headless, CDP 9222)",
+    "app_build": "vite preview @ http://localhost:4173（dist 生产构建）",
+    "node": "v22.23.2",
+    "driver_script": "frontend/scripts/r43_ui_check.mjs"
+  },
+  "build": {
+    "command": "npm run build",
+    "result": "PASS",
+    "steps": "tsc --noEmit && vite build",
+    "artifacts": {
+      "html_kb": 0.42,
+      "css_kb": 9.16,
+      "js_kb": 166.95
+    }
+  },
+  "checks": [
+    {
+      "id": "R4.1-1",
+      "item": "地图点击 → 场景坐标换算",
+      "expected": "点击位置对应场景 (60, 25)",
+      "measured": "(59.9, 24.9)",
+      "error_m": 0.1,
+      "note": "误差来自场景坐标取整到 0.1 m，非换算错误",
+      "pass": true
+    },
+    {
+      "id": "R4.1-2",
+      "item": "临时路障渲染",
+      "expected": "地图上出现 1 个临时路障图形",
+      "measured": "stroke=#ff5252 圆圈数 = 1",
+      "pass": true
+    },
+    {
+      "id": "R4.3-1",
+      "item": "控制条「添加临时路障」连点两次不是死按钮",
+      "expected": "两次点击各产生 1 个新路障，且不堆在同一点",
+      "measured": "路障数 1 → 3；后两条事件为「(75, 30)」「(75, 32)」",
+      "pass": true
+    },
+    {
+      "id": "R4.3-2",
+      "item": "放置路障触发的两条事件",
+      "expected": "OBSTACLE_DETECTED + REPLAN_TRIGGERED，消息带真实坐标",
+      "measured": "「检测到临时路障（59.9, 24.9）」/「机器人触发路径重规划（绕行 59.9, 24.9）」",
+      "pass": true
+    },
+    {
+      "id": "R4.3-3",
+      "item": "CSV 导出",
+      "expected": "文件落地，UTF-8 BOM，10 列表头，含数据性质列",
+      "measured": "campus_events_all_20261127-1651.csv，首 3 字节 EF BB BF，14 行 = 1 表头 + 13 条事件",
+      "pass": true
+    },
+    {
+      "id": "R4.3-4",
+      "item": "JSON 导出可解析",
+      "expected": "meta + events，UTF-8 无 BOM，可被 JSON 解析",
+      "measured": "ConvertFrom-Json OK，meta.条数 = 13，events.Count = 13，首 3 字节 7B 0A 20",
+      "pass": true
+    },
+    {
+      "id": "R4.2-1",
+      "item": "五路通道卡片 5 张齐全、互不遮挡",
+      "expected": "CH1–CH5 同时渲染，编号/状态徽标/SOC 不裁剪",
+      "measured": "截图 r43_ui_events.png：5 张卡片编号+徽标+SOC 单行完整显示（1700px 以下缩字号修正）",
+      "pass": true
+    },
+    {
+      "id": "R4.3-5",
+      "item": "按钮无死按钮",
+      "expected": "启动系统运行中禁用、暂停可用、恢复/复位按状态禁用",
+      "measured": "点击前「启动系统」可用；点击后 disabled；导出按钮在 0 条事件时 disabled（有事件后可用）",
+      "pass": true
+    }
+  ],
+  "screenshots": [
+    "D:\\WSL\\r43_ui.png",
+    "D:\\WSL\\r43_ui_events.png"
+  ],
+  "scope_limits": [
+    "前端仍跑内置 Mock，未接入真实后端 / ROS 2（属 R5.1）",
+    "界面「临时路障 / 重规划」为 Mock 事件与图形，不代表 Nav2 真实重规划",
+    "本次仅验证前端交互与导出，未验证与 backend / nav2 的端到端时延一致性"
+  ]
+}

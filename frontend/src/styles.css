@@ -157,6 +157,9 @@ body {
   border-radius: 10px;
 }
 
+/* 可点击放置临时路障 */
+.campus-map.map-clickable { cursor: crosshair; }
+
 .map-legend {
   display: flex;
   flex-wrap: wrap;
@@ -172,6 +175,7 @@ body {
 .map-legend i.ring { background: transparent; border: 2px solid #fff; }
 .map-legend i.line-solid { width: 20px; height: 0; border-top: 3px solid #4be3a6; border-radius: 0; }
 .map-legend i.line-dash { width: 20px; height: 0; border-top: 3px dashed #8fbaff; border-radius: 0; }
+.map-legend i.obstacle-dot { background: rgba(229, 57, 53, 0.35); border: 2px solid #ff5252; }
 .legend-note { margin-left: auto; color: #ffab91; font-weight: 700; }
 
 /* ---------------- 任务面板 ---------------- */
@@ -292,15 +296,26 @@ body {
 .channel-card.ch-fault { border-top-color: #e53935; background: #2a1618; }
 .channel-card.ch-connecting { border-top-color: #ffb300; }
 
-.ch-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.ch-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; flex-wrap: wrap; }
 .ch-id { font-size: 17px; }
 .ch-head .badge { font-size: 12px; padding: 1px 7px; }
-.ch-vehicle { font-weight: 800; font-size: 17px; margin: 8px 0 2px; overflow: hidden; text-overflow: ellipsis; }
-.ch-soc { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.ch-vehicle { font-weight: 800; font-size: 17px; margin: 8px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-soc { font-size: 14px; color: var(--muted); margin-bottom: 6px; white-space: nowrap; }
 .ch-soc b { color: var(--text); font-size: 16px; }
 .ch-footer { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 5px; }
 .ch-footer b { color: var(--text); }
 .hint { font-size: 13px; color: #ffb74d; margin: 10px 0 0; }
+
+/* 5 张卡片并排时容易挤：窄容器下缩小字号，保证「编号 + 状态徽标 + SOC」不换行、不裁切 */
+@media (max-width: 1700px) {
+  .channel-card { padding: 8px; }
+  .ch-id { font-size: 15px; }
+  .ch-head .badge { font-size: 11px; padding: 1px 6px; }
+  .ch-vehicle { font-size: 15px; margin: 6px 0 2px; }
+  .ch-soc { font-size: 12px; margin-bottom: 5px; }
+  .ch-soc b { font-size: 14px; }
+  .ch-footer { font-size: 11px; }
+}
 
 /* ---------------- 控制条 ---------------- */
 
@@ -373,6 +388,16 @@ body {
 }
 
 .event-filter > span:last-child { margin-left: auto; }
+
+/* 日志导出按钮组 */
+.event-actions { display: flex; gap: 8px; align-items: center; margin-left: 12px; }
+
+.btn.btn-mini {
+  background: #1d3350;
+  padding: 6px 12px;
+  font-size: 13px;
+  border-radius: 8px;
+}
 
 .event-list {
   list-style: none;

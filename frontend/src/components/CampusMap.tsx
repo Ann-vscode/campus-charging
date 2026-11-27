@@ -3,6 +3,7 @@
  * 机器人位置与朝向 / 规划路径与已走路径 / 静态与临时障碍。
  * 全部为仿真模式 · 模拟车辆数据。
  */
+import type { MouseEvent } from 'react';
 import type { Obstacle, Point2D, RobotTelemetry, Task, VehicleTelemetry } from '../types';
 import { socColor, VEHICLE_STATUS_COLOR, VEHICLE_STATUS_LABEL } from '../types';
 
@@ -27,20 +28,40 @@ interface Props {
   robot: RobotTelemetry;
   tasks: Task[];
   obstacles?: Obstacle[];
+  /** 点击地图放置临时路障：回传场景坐标（与 campus_basic.yaml 同一坐标系） */
+  onPlaceObstacle?: (x: number, y: number) => void;
 }
 
-export function CampusMap({ vehicles, robot, tasks, obstacles = [] }: Props) {
+export function CampusMap({ vehicles, robot, tasks, obstacles = [], onPlaceObstacle }: Props) {
   const targetIds = new Set(tasks.filter((t) => t.status !== 'COMPLETED').map((t) => t.vehicle_id));
+
+  /** 屏幕坐标 → viewBox 坐标 → 场景坐标（处理缩放与留白） */
+  const handleMapClick = (e: MouseEvent<SVGSVGElement>) => {
+    if (!onPlaceObstacle) return;
+    const ctm = e.currentTarget.getScreenCTM();
+    if (!ctm) return;
+    const pt = e.currentTarget.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const p = pt.matrixTransform(ctm.inverse());
+    onPlaceObstacle(Math.round((p.x / SCALE) * 10) / 10, Math.round((p.y / SCALE) * 10) / 10);
+  };
 
   return (
     <section className="panel map-panel">
       <h2 className="panel-title">
         校园示意地图 <span className="tag-sim">仿真</span>
-        <span className="panel-sub">坐标来自 campus_basic.yaml · 模拟车辆数据</span>
+        <span className="panel-sub">坐标来自 campus_basic.yaml · 模拟车辆数据 · 点击地图可放置临时路障</span>
       </h2>
 
       <div className="map-wrap">
-        <svg className="campus-map" viewBox="0 0 1460 500" role="img" aria-label="校园仿真示意地图">
+        <svg
+          className={`campus-map${onPlaceObstacle ? ' map-clickable' : ''}`}
+          viewBox="0 0 1460 500"
+          role="img"
+          aria-label="校园仿真示意地图，点击可放置临时路障"
+          onClick={handleMapClick}
+        >
           <rect x="0" y="0" width="1460" height="500" rx="12" fill="#0f1a2d" />
 
           {/* 停车区 */}
@@ -78,16 +99,15 @@ export function CampusMap({ vehicles, robot, tasks, obstacles = [] }: Props) {
             </g>
           ))}
 
-          {/* 临时路障 */}
+          {/* 临时路障（编号见悬停提示，图上不叠文字，避免多个路障时标签互相压字） */}
           {obstacles.map((o, i) => (
             <g key={`tmp-${i}`}>
+              <title>{`临时路障 #${i + 1} · 位置 (${o.x}, ${o.y})（仿真数据）`}</title>
               <circle
                 cx={px(o.x)} cy={px(o.y)} r={px(o.radius)}
                 fill="#e53935" fillOpacity="0.28" stroke="#ff5252" strokeWidth="3"
               />
-              <text x={px(o.x)} y={px(o.y) - px(o.radius) - 8} textAnchor="middle" fontSize="13" fontWeight="700" fill="#ff8a80">
-                临时路障
-              </text>
+              <circle cx={px(o.x)} cy={px(o.y)} r="3.5" fill="#ff5252" />
             </g>
           ))}
 
@@ -147,6 +167,7 @@ export function CampusMap({ vehicles, robot, tasks, obstacles = [] }: Props) {
         <span><i className="ring" />本批目标车辆</span>
         <span><i className="line-solid" />已走路径</span>
         <span><i className="line-dash" />规划路径</span>
+        <span><i className="obstacle-dot" />临时路障（可点击地图放置）</span>
         <span className="legend-note">全部为仿真模式 · 模拟车辆数据</span>
       </div>
     </section>

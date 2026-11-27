@@ -430,11 +430,11 @@ export class MockSimulation {
     if (wasRunning) this.schedule();
   }
 
-  addObstacle(): void {
+  addObstacle(x = 75, y = 30): void {
     const s = clone(this.state);
     this.pushEvents(s,
-      this.ev(s, 'OBSTACLE_DETECTED', 'R01', '检测到临时路障（75, 30）'),
-      this.ev(s, 'REPLAN_TRIGGERED', 'R01', '机器人触发路径重规划'),
+      this.ev(s, 'OBSTACLE_DETECTED', 'R01', `检测到临时路障（${x}, ${y}）`),
+      this.ev(s, 'REPLAN_TRIGGERED', 'R01', `机器人触发路径重规划（绕行 ${x}, ${y}）`),
     );
     if (s.robot.status === 'NAVIGATING') {
       s.robot.status = 'REPLANNING';
