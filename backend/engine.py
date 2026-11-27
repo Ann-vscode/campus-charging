@@ -65,11 +65,13 @@ class Robot:
 
 
 class SimulationEngine:
-    def __init__(self, scene: Optional[Scene] = None):
+    def __init__(self, scene: Optional[Scene] = None, robot_soc: Optional[float] = None):
         self.scene = scene or load_scenario()
         self._lock = threading.RLock()
         self._subscribers: set = set()   # asyncio Queue 集合（在 main 中注册）
         self.robot_source = None         # R5.1：None / MockRobotSource / Ros2RobotSource
+        # 仅用于演示/验收：覆盖机器人初始 SOC（默认取场景 yaml 的 robot.initial_soc）
+        self._robot_soc_override = robot_soc
         self.reset(seed=self.scene.seed)
 
     # ---------- R5.1 真实机器人数据源 ----------
@@ -128,7 +130,9 @@ class SimulationEngine:
                     "timestamp": now_iso(),
                 }
             self.robot = Robot(s.robot_id if hasattr(s, "robot_id") else "R01",
-                               s.base[0], s.base[1], soc=s.robot_initial_soc)
+                               s.base[0], s.base[1],
+                               soc=(self._robot_soc_override if self._robot_soc_override is not None
+                                    else s.robot_initial_soc))
             self.channels: List[Channel] = [
                 Channel(id=cid) for cid in s.channel_ids
             ]
@@ -147,6 +151,10 @@ class SimulationEngine:
             self._dock_anchor = (s.base[0], s.base[1])
             self._last_docking: Optional[dict] = None
             self._dock_history: deque = deque(maxlen=50)
+            # R5.3：本批站点队列（跨区批次多站点依次对接）
+            self._stops: List[dict] = []
+            self._stop_idx = 0
+            self._docked: List[str] = []
 
     def upsert_vehicle_telemetry(self, payload: dict) -> bool:
         """写入一条 MQTT 车辆遥测（R2.1）。未知 vehicle_id 返回 False。
@@ -283,9 +291,11 @@ class SimulationEngine:
         elif ph == "DOCKING":
             self._phase_t += dt
             if self._phase_elapsed >= self._phase_dur:
-                # R5.2 对接三态：正常 / 重试 / 跳过（详见 backend/docking.py）
+                # R5.2/R5.3 对接三态：正常 / 重试 / 跳过（详见 backend/docking.py）
+                # 只判当前站点本站车辆；跨区批次走完所有站点后才开充电
+                stop_batch = self._stops[self._stop_idx]["vids"] if self._stops else self._active_batch
                 verdict = docking.evaluate(
-                    batch=self._active_batch, vehicles=self.vehicles,
+                    batch=stop_batch, vehicles=self.vehicles,
                     robot_pos=(r.x, r.y), anchor=self._dock_anchor,
                     attempts=self._dock_attempts,
                 )
@@ -293,14 +303,14 @@ class SimulationEngine:
                     "outcome": verdict.outcome, "reason": verdict.reason,
                     "dockable": list(verdict.dockable), "skipped": list(verdict.skipped),
                     "attempts": verdict.attempts,
+                    "stop_zone": self._stops[self._stop_idx]["zone"] if self._stops else "",
+                    "stop_index": self._stop_idx,
                 }
                 self._dock_history.append(dict(self._last_docking))
                 if verdict.outcome == docking.RETRY:
-                    # 重新导航回车位：不动车辆状态、不占通道（契约无 RETRY 事件类型）
+                    # 重新导航回本站：不动车辆状态、不占通道（契约无 RETRY 事件类型）
                     self._dock_attempts += 1
-                    self._enter("TO_ZONE",
-                                duration=self._path_len(r.planned_path) / s_base_speed(),
-                                message=f"对接未到位（{verdict.reason}），重新导航（仿真数据）")
+                    self._go_stop(reset_attempts=False)
                     return
                 # 先处置跳过的车：任务 FAILED + DOCK_FAIL，通道留空
                 for vid in verdict.skipped:
@@ -314,22 +324,29 @@ class SimulationEngine:
                     # 已选但被跳过的车回 PARKED；本来就 OFFLINE/STALE 的保持原状态
                     if v and v["status"] == "SELECTED":
                         v["status"] = "PARKED"
-                if not verdict.has_dockable:
-                    # 本批全部跳过：清空批次、释放通道、回待命
-                    self._active_batch = []
-                    self._reset_channels()
-                    self._enter("IDLE", message=f"本批对接全部跳过（{verdict.reason}）（仿真数据）")
-                    return
-                # 正常对接：逐车 DOCKING + DOCK_OK，然后五路充电
-                self._active_batch = list(verdict.dockable)
-                for vid in self._active_batch:
+                # 本站正常对接的车辆：逐车 DOCK_OK，累计到 _docked
+                for vid in verdict.dockable:
                     t = self._find_task_by_vehicle(vid)
                     if t and t.status in ("PENDING", "NAVIGATING"):
                         t.status = "DOCKING"
                         t.updated_at = now_iso()
                         self.vehicles[vid]["status"] = "DOCKING"
                         self._emit("DOCK_OK", batch_id=t.batch_id, vehicle_id=vid,
-                                   message=f"车辆 {vid} 对接成功（仿真数据）")
+                                   message=f"车辆 {vid} 对接成功（{self._stops[self._stop_idx]['zone']} 区站点，仿真数据）")
+                    self._docked.append(vid)
+                # 还有下一站（跨区补位批次）就继续走；否则开五路充电
+                if self._stop_idx + 1 < len(self._stops):
+                    self._stop_idx += 1
+                    self._go_stop()
+                    return
+                if not self._docked:
+                    # 本批全部跳过：清空批次、释放通道、回待命
+                    self._active_batch = []
+                    self._stops = []
+                    self._reset_channels()
+                    self._enter("IDLE", message=f"本批对接全部跳过（{verdict.reason}）（仿真数据）")
+                    return
+                self._active_batch = list(self._docked)
                 self._start_charging()
                 self._enter("CHARGING", message="五路开始独立充电（仿真数据）")
 
@@ -380,6 +397,8 @@ class SimulationEngine:
                     self._emit("VEHICLE_DEPARTED", vehicle_id=vid,
                                message=f"车辆 {vid} 已完成充电（仿真数据）")
                 self._active_batch = []
+                self._stops = []
+                self._docked = []
                 self._reset_channels()
                 if self.robot.soc <= s.low_energy_threshold:
                     self._need_recharge = True
@@ -479,10 +498,9 @@ class SimulationEngine:
             return False
 
     def _create_batch(self) -> bool:
-        """选批次 → 建任务 → 定对接点 → 进入 TO_ZONE（真链路在这里发 Nav2 目标）。"""
+        """选批次 → 建任务 → 定站点 → 前往第一站（真链路在这里发 Nav2 目标）。"""
         s = self.scene
         r = self.robot
-        real = self._real_active()
         # 选取一个批次：优先机器人当前所在区/最近区；使用动态车辆视图
         nearest_zone = self._nearest_zone((r.x, r.y))
         batch = sch.select_batch(s, self.vehicles, (r.x, r.y), r.soc,
@@ -491,6 +509,8 @@ class SimulationEngine:
             return False
         if not sch.can_dispatch(s, batch, self.vehicles, (r.x, r.y), r.soc):
             self._need_recharge = True
+            self._emit("LOW_ENERGY",
+                       message=f"预计储能不足（机器人 {r.soc:.1f}%），先返回基站补能（仿真数据）")
             self._enter("RETURN", message="预计储能不足，先返回基站补能（仿真数据）")
             return False
         self._batch_seq += 1
@@ -508,18 +528,57 @@ class SimulationEngine:
             self.vehicles[vid]["status"] = "SELECTED"
             self._emit("TASK_ASSIGNED", batch_id=bid, vehicle_id=vid,
                        message=f"任务 {tid} 分配给机器人 R01（仿真数据）")
-        target = self.vehicles[batch[0]]
-        # R5.2：本批对接点 = 第一辆车的车位；重试计数从 0 起算
-        self._dock_anchor = (target["x"], target["y"])
-        self._dock_attempts = 0
-        if real:
-            # 真链路：路径由 /plan 回传，目标点由 _enter 发给 Nav2
-            self._enter("TO_ZONE", message=f"机器人前往 {nearest_zone} 区（仿真数据）")
-        else:
-            r.planned_path = [[r.x, r.y], [target["x"], target["y"]]]
-            self._enter("TO_ZONE", duration=self._path_len(r.planned_path) / s_base_speed(),
-                        message=f"机器人前往 {nearest_zone} 区（仿真数据）")
+        # R5.3：跨区补位批次按区拆成多个站点，依次前往；每站只对接本站车辆
+        self._stops = self._build_stops(batch)
+        self._stop_idx = 0
+        self._docked = []
+        self._go_stop()
         return True
+
+    def _zone_centers(self) -> Dict[str, tuple]:
+        centers = {}
+        for z in self.scene.zones:
+            vs = [v for v in self.scene.vehicles if v.zone == z["id"]]
+            if vs:
+                centers[z["id"]] = (sum(v.x for v in vs) / len(vs), sum(v.y for v in vs) / len(vs))
+        return centers
+
+    def _build_stops(self, batch) -> List[dict]:
+        """把一批车按停车区拆成站点：先本区，其余按离机器人远近排；每站锚点=本站首车车位。"""
+        groups: Dict[str, List[str]] = {}
+        for vid in batch:
+            groups.setdefault(self.vehicles[vid]["zone"], []).append(vid)
+        first = self.vehicles[batch[0]]["zone"]
+        centers = self._zone_centers()
+        order = [first] + sorted(
+            (z for z in groups if z != first),
+            key=lambda z: sch.distance((self.robot.x, self.robot.y), centers.get(z, (1e9, 1e9))),
+        )
+        stops = []
+        for z in order:
+            vids = groups[z]
+            lead = self.vehicles[vids[0]]
+            stops.append({"zone": z, "anchor": (lead["x"], lead["y"]), "vids": list(vids)})
+        return stops
+
+    def _go_stop(self, reset_attempts: bool = True):
+        """前往当前站点；真链路在这里把该站点的场景坐标目标发给 Nav2。
+
+        `reset_attempts=False` 用于对接重试：重发目标点但不能把重试计数清零，否则会无限重试。
+        """
+        if not self._stops:
+            return
+        stop = self._stops[self._stop_idx]
+        self._dock_anchor = tuple(stop["anchor"])
+        if reset_attempts:
+            self._dock_attempts = 0
+        msg = f"机器人前往 {stop['zone']} 区站点（第 {self._stop_idx + 1}/{len(self._stops)} 站，仿真数据）"
+        if self._real_active():
+            self._enter("TO_ZONE", message=msg)
+        else:
+            r = self.robot
+            r.planned_path = [[r.x, r.y], [self._dock_anchor[0], self._dock_anchor[1]]]
+            self._enter("TO_ZONE", duration=self._path_len(r.planned_path) / s_base_speed(), message=msg)
 
     def _arrive_base(self):
         s = self.scene
@@ -591,11 +650,7 @@ class SimulationEngine:
     def _nearest_zone(self, pos) -> str:
         if self.zone_focus:
             return self.zone_focus
-        centers = {}
-        for z in self.scene.zones:
-            vs = [v for v in self.scene.vehicles if v.zone == z["id"]]
-            if vs:
-                centers[z["id"]] = (sum(v.x for v in vs) / len(vs), sum(v.y for v in vs) / len(vs))
+        centers = self._zone_centers()
         return min(centers, key=lambda z: sch.distance(pos, centers[z])) if centers else "A"
 
     def _consume_move_energy(self, old_x: float, old_y: float):

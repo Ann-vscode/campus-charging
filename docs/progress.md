@@ -12,7 +12,7 @@
 | 状态 | 数量 | 说明 |
 |------|------|------|
 | 已完成 | 15 | R0.1/R0.2/R1.1（契约冻结）+ 仓库骨架 + **R1.2 后端 Mock** + **R1.3 前端** + **R2.1 遥测** + **R2.2 调度器** + **R2.3 能源模型** + **R3.1 Gazebo 场景** + **R3.2 Nav2 导航** + **R3.3 动态路障重规划** + **R4.1 实时地图** + **R4.2 任务与五路通道面板** + **R4.3 演示控制与日志导出** + **R5.2 自动对接抽象** |
-| 进行中 | 2 | **R5.1 Nav2 接入**：后端 `robot_source.py` 已完成并实机验证，剩全栈 + 前端联调；**R5.3 五路充电与连续任务**：连续 3 批 + 通道释放已在 Mock 验证，待解"跨区批次多站点"与"低电返基站可达性" |
+| 进行中 | 2 | **R5.1 Nav2 接入**：后端 `robot_source.py` 已完成并实机验证，剩全栈 + 前端联调；**R5.3 五路充电与连续任务**：Mock 连续 3 批、跨区多站点、低电返基站均已验证，剩真链路连续 3 批实跑 |
 | 待认领 | 0 | — |
 | 未开始 | 8 | R6.x / R7.x / R8.x 待排期 |
 
@@ -29,6 +29,8 @@
 > 2026-11-27 验证（R5.3 阶段一）：`tests/test_r53_continuous.py` 在 Mock 倍速 60 下确认**连做 3 批无人工确认**、每批占满 5 路、同车不重复派单、批间通道释放回 `EMPTY`；同时暴露两个待解项：① 批次会按契约跨区补位（`nearest_zone_if_short`），但引擎把混区批次当一次对接——用例 `test_each_batch_covers_single_zone` 以 `xfail` 记着这个缺口，R5.3 要改"按区多站点"；② 默认 30 车场景机器人 SOC 只掉到约 63%，到不了 20% 的 `RECHARGE` 阈值，返基站补能这条路径需要演示口径（调低初始 SOC 或加演示场景）。
 
 > 2026-11-27 验证（R5.2 真链路）：Gazebo 11 + Nav2 Humble 实跑 `backend/scripts/r52_live_check.py`——`/odom` 首帧 (69.996, 40.003) → 32 s 开到 A 区门口 (21.46, 40.93)（偏差 0.17 m）→ 引擎按 `zone_focus=B` 建批次 B-0001（B06/B10/B03/B02/B09）并发目标 `(54,14)`=world 5.4,1.4 → 60 s 由 `/odom` 判到位 (52.37, 14.95) → `DOCKING` → 偏差 **0.16 m** 判 `NORMAL` → **5 车 DOCK_OK、5 路 CHARGING**（单路 t_total 173–406 s）。证据 `results/r52_live_check.json`（时间线/事件/对接判定/通道）。**边界**：只验证到"开始充电"，充到 80% 按 3.5 kW 需 173–406 s 仿真秒，连续批次属 R5.3；机器人移动能耗仍按场景单位当米计（90.7 单位掉 0.94% SOC，按 10 单位/米应约 0.09%），绝对值小但 R2.3 复核时统一。
+
+> 2026-11-27 验证（R5.3 多站点）：引擎改为**按区拆站点**（`_build_stops` / `_go_stop` / `_docked`）：跨区补位批次依次前往 A、B 两个站点，每站只对接本站车辆；对接重试用 `_go_stop(reset_attempts=False)` 重发目标但不清零重试计数（否则会无限重试）。实机（Gazebo 11 + Nav2 Humble）跑 `backend/scripts/r53_live_check.py`：起点基站 (70.00, 40.00) → A 区站点目标 (29,17) = world (2.9, 1.7) → 34 s 由 `/odom` 判到位（偏差 **0.16 m**、`NORMAL`、A12/A09/A05/A02 四车 `DOCK_OK`）→ 自动继续发 B 区站点 (86,14) = world (8.6, 1.4) → 75 s 到位（偏差 **0.16 m**、`NORMAL`、B10 `DOCK_OK`）→ **5 路 CHARGING**；证据 `results/r53_live_check.json`（站点 / 目标点 / 时间线 / 对接判定 / 通道）。低电返基站路径用 `SimulationEngine(robot_soc=25)` 演示口径验证 `LOW_ENERGY → RETURN_BASE → RECHARGE_DONE` 全链路（默认 100% 场景掉不到 20% 阈值，故用该演示口径）。单测全量 **94 passed**（不含缺 paho-mqtt 的 MQTT 用例）。**仍未做**：真链路连续 3 批实跑（单批充电 173–406 s 仿真秒）；移动能耗把场景单位当米计的 10× 偏差（R2.3 待统一）。
 
 > 「点图放路障」有两套，别混为一谈（2026-11-27 澄清）：① **`robot_sim/scripts/goal_panel.py`（2026-11-20 已实现，真实链路）**——tkinter 面板小地图左键点击 → `/spawn_entity` 在 Gazebo 生成 0.5×0.5×0.6 m 方块 → Nav2 costmap 吃到 → 真实绕行；含右键撤销/清除全部、0.8 m 离车校验、0.65 m 间距校验、0.35 s 去抖、`/tmp/goal_panel.pid` 单实例锁、3 m 雷达虚线圈，实测终点误差 0.182 m / 最小间隙 0.93 m / 路径 5.1 m，见 `robot_sim/README.md` §2.3 与 `results/figs/ui_obstacle_demo.gif|png`。② **网页地图（2026-11-27 新增，Mock 链路）**——只在前端 Mock 状态里加图形与 `OBSTACLE_DETECTED`/`REPLAN_TRIGGERED` 事件，**不调用 `/spawn_entity`、不驱动 Nav2**，属 R4.3「路障」验收的前端侧实现。两套不要互相替代，答辩按对象区分措辞。
 
@@ -57,7 +59,7 @@
 | R4.3 | 演示控制与日志 | P4 | 已完成 | 前端 agent | R4.1 | 启动/暂停/恢复/复位 + 1x/10x/60x + 添加临时路障（按状态禁用，无死按钮）；事件日志 17 类中文筛选、最新在上；**日志导出 CSV/JSON**（作业：CSV 带 BOM+「数据性质」列，JSON 带 meta），CDP 全链路实测见 `scripts/r43_ui_check.mjs` |
 | R5.1 | Nav2 接入（含降级） | P5 | 进行中 | 机器人+后端 agent | R3.3,R1.2 | **后端侧已完成并实机验证**：`backend/robot_source.py` 用 `/odom`+`/plan` 填 `GET /api/robot`/WS 既有字段，`/navigate_to_pose` 发目标、`/spawn_entity` 插方块，`ROBOT_SOURCE=ros2` 开启，缺 rclpy/`/odom` 超时自动回 MockRobot；单位换算 10（场景分米↔ROS 米）；15 项单测 PASS；实测 `/api/robot` 返回 (69.995,40.003)、发 (70,10) 后 NAVIGATING+计划 64 点、注障后 1 s 内 REPLANNING、`gz model` 确认 `web_obs_1` 在 world (7,2.6)。**待办：FastAPI 全栈 + 前端 `VITE_USE_MOCK=false` 端到端联调（WSL 缺 fastapi/uvicorn）** |
 | R5.2 | 自动对接抽象 | P5 | 已完成 | 机器人+后端 agent | R5.1,R2.3 | 正常/重试/跳过三种。`backend/docking.py`：到位（≤0.35 m）且在线→`NORMAL`；未到位且有余量→`RETRY`（不新增事件）；离线/过期/重试用尽→`SKIP`（`DOCK_FAIL`+任务 `FAILED`，其余通道照常充电），通道号随跳过重排。**真链路**：`TO_ZONE` 发 `/navigate_to_pose`，每 tick 用 `/odom` 同步位姿，0.35 m 内且停稳才进 `DOCKING`，120 s 不到位→`RETRY`/`SKIP`；返基站同理。18 项单测 + 实机脚本 `backend/scripts/r52_live_check.py`（A 区门口 → 派 B 区 → 60 s 到位 0.16 m → 5 车 DOCK_OK、5 路充电） |
-| R5.3 | 五路充电与连续任务 | P5 | 进行中 | 后端 agent | R5.2 | 连续≥3 批无人工确认。**已验证**：倍速 60 下自动连做 3 批、每批占满 5 路、车辆不重复派单、批间通道释放（`tests/test_r53_continuous.py`）。**待解**：① 契约 `refill_rule=nearest_zone_if_short` 允许跨区补位，引擎目前把混区批次当"一次对接"（只去第一个车位就给 5 辆不同区的车开充），需改**按区多站点**；② 默认 30 车场景下机器人 SOC 只会掉到约 63%，**跑不到 20% 的返回补能阈值**，需决定演示口径（调低初始 SOC 或加演示场景）；③ 真链路连续 3 批未实跑（单批充电 173–406 s 实时） |
+| R5.3 | 五路充电与连续任务 | P5 | 进行中 | 后端 agent | R5.2 | **已完成**：Mock 倍速 60 连做 3 批、每批 5 路占满、同车不重复派单、批间通道回 `EMPTY`；**跨区补位多站点**（按区拆站、A→B 依次真实导航，实机 0.16 m/0.16 m、5 路充电，`results/r53_live_check.json`）；低电返基站 `LOW_ENERGY→RETURN_BASE→RECHARGE_DONE`（`SimulationEngine(robot_soc=25)` 演示口径）。**剩余**：① 真链路连续 3 批未实跑（单批充电 173–406 s 仿真秒）；② 移动能耗把场景单位当米用（10× 偏差）待 R2.3 统一 |
 | R6.1 | 低压小车演示 | P6 | 未开始 | 实体 agent | R5.3（可选） | 不阻塞核心验收 |
 | R6.2 | 五路 LED 演示板 | P6 | 未开始 | 实体 agent | R5.3 | 独立充电/完成/故障 |
 | R6.3 | 实体接入前端 | P6 | 未开始 | 实体+前端 agent | R6.1,R4.3 | "仿真/实体"标识 |

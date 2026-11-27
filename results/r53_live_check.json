@@ -1,0 +1,335 @@
+{
+  "simulation": true,
+  "generated_at": "2026-11-27T22:29:13+0800",
+  "scenario": "campus_basic.yaml（仿真数据）",
+  "flow": "A 区不足 5 辆 → 跨区补位 → 多站点（A→B）依次真实导航 → 到站对接 → 五路充电",
+  "stops": [
+    {
+      "zone": "A",
+      "anchor": [
+        29.0,
+        17.0
+      ],
+      "vids": [
+        "A12",
+        "A09",
+        "A05",
+        "A02"
+      ]
+    },
+    {
+      "zone": "B",
+      "anchor": [
+        86.0,
+        14.0
+      ],
+      "vids": [
+        "B10"
+      ]
+    }
+  ],
+  "goals": [
+    {
+      "t": 1.71,
+      "scene": [
+        29.0,
+        17.0
+      ],
+      "world_m": [
+        2.9,
+        1.7
+      ],
+      "ok": true
+    },
+    {
+      "t": 36.8,
+      "scene": [
+        86.0,
+        14.0
+      ],
+      "world_m": [
+        8.6,
+        1.4
+      ],
+      "ok": true
+    }
+  ],
+  "timeline": [
+    {
+      "t": 0.0,
+      "phase": "START",
+      "x": 69.996,
+      "y": 40.003,
+      "detail": "odom 首帧"
+    },
+    {
+      "t": 1.71,
+      "phase": "TO_ZONE",
+      "x": 70.0,
+      "y": 40.0,
+      "status": "NAVIGATING"
+    },
+    {
+      "t": 35.79,
+      "phase": "DOCKING",
+      "x": 30.36,
+      "y": 16.14,
+      "status": "NAVIGATING"
+    },
+    {
+      "t": 36.8,
+      "phase": "TO_ZONE",
+      "x": 30.34,
+      "y": 16.15,
+      "status": "NAVIGATING"
+    },
+    {
+      "t": 111.8,
+      "phase": "DOCKING",
+      "x": 87.21,
+      "y": 15.42,
+      "status": "NAVIGATING"
+    },
+    {
+      "t": 112.81,
+      "phase": "CHARGING",
+      "x": 87.03,
+      "y": 15.21,
+      "status": "NAVIGATING"
+    }
+  ],
+  "stop_docking": [
+    {
+      "outcome": "NORMAL",
+      "reason": "机器人到位（偏差 0.16 m）",
+      "dockable": [
+        "A12",
+        "A09",
+        "A05",
+        "A02"
+      ],
+      "skipped": [],
+      "attempts": 0,
+      "stop_zone": "A",
+      "stop_index": 0,
+      "robot_pose": [
+        30.34,
+        16.15
+      ]
+    },
+    {
+      "outcome": "NORMAL",
+      "reason": "机器人到位（偏差 0.16 m）",
+      "dockable": [
+        "B10"
+      ],
+      "skipped": [],
+      "attempts": 0,
+      "stop_zone": "B",
+      "stop_index": 1,
+      "robot_pose": [
+        87.03,
+        15.21
+      ]
+    }
+  ],
+  "dock_history": [
+    {
+      "outcome": "NORMAL",
+      "reason": "机器人到位（偏差 0.16 m）",
+      "dockable": [
+        "A12",
+        "A09",
+        "A05",
+        "A02"
+      ],
+      "skipped": [],
+      "attempts": 0,
+      "stop_zone": "A",
+      "stop_index": 0
+    },
+    {
+      "outcome": "NORMAL",
+      "reason": "机器人到位（偏差 0.16 m）",
+      "dockable": [
+        "B10"
+      ],
+      "skipped": [],
+      "attempts": 0,
+      "stop_zone": "B",
+      "stop_index": 1
+    }
+  ],
+  "channels": [
+    {
+      "id": "CH1",
+      "state": "CHARGING",
+      "vehicle_id": "A12",
+      "t_total_s": 389.8
+    },
+    {
+      "id": "CH2",
+      "state": "CHARGING",
+      "vehicle_id": "A09",
+      "t_total_s": 351.9
+    },
+    {
+      "id": "CH3",
+      "state": "CHARGING",
+      "vehicle_id": "A05",
+      "t_total_s": 314.0
+    },
+    {
+      "id": "CH4",
+      "state": "CHARGING",
+      "vehicle_id": "A02",
+      "t_total_s": 243.6
+    },
+    {
+      "id": "CH5",
+      "state": "CHARGING",
+      "vehicle_id": "B10",
+      "t_total_s": 406.0
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "T-0001",
+      "vehicle_id": "A12",
+      "zone": "A",
+      "channel": 1,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0002",
+      "vehicle_id": "A09",
+      "zone": "A",
+      "channel": 2,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0003",
+      "vehicle_id": "A05",
+      "zone": "A",
+      "channel": 3,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0004",
+      "vehicle_id": "A02",
+      "zone": "A",
+      "channel": 4,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0005",
+      "vehicle_id": "B10",
+      "zone": "B",
+      "channel": 5,
+      "status": "CHARGING",
+      "progress": 0.0
+    }
+  ],
+  "events": [
+    {
+      "type": "SIM_STARTED",
+      "vehicle_id": "",
+      "batch_id": "",
+      "message": "仿真已启动（仿真数据）"
+    },
+    {
+      "type": "BATCH_CREATED",
+      "vehicle_id": "",
+      "batch_id": "B-0001",
+      "message": "创建批次 B-0001，5 辆（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "A12",
+      "batch_id": "B-0001",
+      "message": "任务 T-0001 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "A09",
+      "batch_id": "B-0001",
+      "message": "任务 T-0002 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "A05",
+      "batch_id": "B-0001",
+      "message": "任务 T-0003 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "A02",
+      "batch_id": "B-0001",
+      "message": "任务 T-0004 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "B10",
+      "batch_id": "B-0001",
+      "message": "任务 T-0005 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "A12",
+      "batch_id": "B-0001",
+      "message": "车辆 A12 对接成功（A 区站点，仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "A09",
+      "batch_id": "B-0001",
+      "message": "车辆 A09 对接成功（A 区站点，仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "A05",
+      "batch_id": "B-0001",
+      "message": "车辆 A05 对接成功（A 区站点，仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "A02",
+      "batch_id": "B-0001",
+      "message": "车辆 A02 对接成功（A 区站点，仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "B10",
+      "batch_id": "B-0001",
+      "message": "车辆 B10 对接成功（B 区站点，仿真数据）"
+    }
+  ],
+  "final_pose": {
+    "x": 87.035,
+    "y": 15.211,
+    "speed": -0.0,
+    "status": "NAVIGATING"
+  },
+  "robot_soc": 98.19,
+  "checks": {
+    "multi_stop": true,
+    "stop_zones": [
+      "A",
+      "B"
+    ],
+    "goal_per_stop": {
+      "A": true,
+      "B": true
+    },
+    "dock_outcomes": [
+      "NORMAL",
+      "NORMAL"
+    ],
+    "dock_ok_count": 5,
+    "charging_channels": 5
+  }
+}

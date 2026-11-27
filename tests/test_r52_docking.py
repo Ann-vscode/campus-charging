@@ -119,19 +119,21 @@ class TestEngineIntegration:
             t = next(t for t in e.tasks if t.vehicle_id == ch.vehicle_id)
             assert t.channel == e.channels.index(ch) + 1
 
-    def test_never_arrives_retries_then_skips_batch(self):
+    def test_whole_batch_unavailable_skips_and_releases(self):
+        """整批车辆都不可用 → SKIP：全车 DOCK_FAIL + 任务 FAILED，通道全空，回到待命。"""
         e = SimulationEngine()
         e.start(speed=1)
         assert run_until(e, lambda en: bool(en.tasks))
-        e._dock_anchor = (9999.0, 9999.0)      # 对接点拉远，机器人永远到不了
+        for t in e.tasks:
+            e.vehicles[t.vehicle_id]["online"] = False
+            e.vehicles[t.vehicle_id]["status"] = "OFFLINE"
 
         assert run_until(e, lambda en: en._last_docking is not None
-                         and en._last_docking["outcome"] == docking.SKIP, 400)
-        history = [h["outcome"] for h in e._dock_history]
-        assert "RETRY" in history and "SKIP" in history
+                         and en._last_docking["outcome"] == docking.SKIP, 200)
         assert "DOCK_FAIL" in {ev["type"] for ev in e.events}
         assert all(ch.state == "EMPTY" for ch in e.channels)
         assert all(t.status == "FAILED" for t in e.tasks)
+        assert e._phase == "IDLE"
 
 
 class FakeSource:

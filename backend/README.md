@@ -68,6 +68,27 @@ ROBOT_SOURCE=ros2 uvicorn backend.main:app --host 0.0.0.0 --port 8000
   `move_energy_per_100m_kwh=0.05`、触发器是场景分米），实测 90.7 单位只掉 0.94% SOC；
   按 10 单位/米换算后应约 0.09%——绝对值很小但口径需在 R2.3 复核时统一。
 
+## R5.3 五路充电与连续任务
+
+| 能力 | 实现 | 验证 |
+|------|------|------|
+| 连续 ≥3 批无人工确认 | `IDLE → _create_batch → TO_ZONE → DOCKING → CHARGING → DEPART → IDLE` 全自动循环 | `tests/test_r53_continuous.py`（Mock 倍速 60 连做 3 批、每批 5 路占满、同车不重复、批间通道回 `EMPTY`） |
+| **跨区补位多站点** | `_build_stops()` 按停车区拆站点（先本区、其余按离机器人远近），`_go_stop()` 逐站发目标；每站只对接本站车辆，全部站点走完才开五路充电 | 实机：A 站 0.16 m、B 站 0.16 m、5 车 `DOCK_OK`、5 路 `CHARGING`（`results/r53_live_check.json`） |
+| 对接重试不重复计数 | `_go_stop(reset_attempts=False)`：重发目标但保留 `_dock_attempts`，避免无限 RETRY | `tests/test_r52_docking.py::TestRealLinkArrival::test_timeout_retries_then_skips` |
+| 低电返基站补能 | `can_dispatch` 储能不足 → `LOW_ENERGY` → `RETURN` → `RECHARGE`（3.5 kW/0.95 效率）→ 100% → `IDLE` | `SimulationEngine(robot_soc=25)` 演示口径：`LOW_ENERGY → RETURN_BASE → RECHARGE_DONE` 全链路 |
+| 演示口径（低电） | `SimulationEngine(robot_soc=25)` 可覆盖初始 SOC；默认场景仍从 yaml 的 `initial_soc=100` 起 | 默认场景跑满 30 车也只掉到约 63%，故低电路径必须用该口径演示 |
+
+真链路验收脚本（需 Gazebo + Nav2 已起）：
+```bash
+source /opt/ros/humble/setup.bash
+python3 backend/scripts/r53_live_check.py      # 输出 results/r53_live_check.json
+```
+2026-11-27 实跑：起点基站 `(70.00, 40.00)` → A 区站点 `(29,17)`=world `(2.9,1.7)` **34 s** 到位
+（偏差 **0.16 m**、`NORMAL`，A12/A09/A05/A02 四车 `DOCK_OK`）→ 自动续发 B 区站点 `(86,14)`=world `(8.6,1.4)`
+**75 s** 到位（偏差 **0.16 m**、`NORMAL`，B10 `DOCK_OK`）→ **5 路 `CHARGING`**。
+
+- **未完成**：真链路连续 3 批实跑（单批充电 173–406 s 仿真秒，按实时算一轮约 10 min）；移动能耗单位（见上）待 R2.3 统一。
+
 ## 启动
 ```bash
 # 依赖（隔离环境）
