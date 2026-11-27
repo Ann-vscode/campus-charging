@@ -1,4 +1,4 @@
-# 后端 R1.2 — Mock 闭环（FastAPI）
+# 后端 R1.2 — Mock 闭环（FastAPI）+ R5.1 真实机器人数据源
 
 > 校园共享电动车移动集群充电**仿真**系统后端。所有数据为仿真数据，非真实车辆数据。
 > 契约：`contracts/api.md` v1.0.0｜参数：`contracts/simulation_params.md`
@@ -10,6 +10,34 @@
 - ✅ 调度打分（R2.2 逻辑）+ 能源模型（R2.3 逻辑）：移动/充电扣能、派单可行性校验、低电量返基站
 - ✅ 后端唯一仿真时钟源，倍速 1/10/60，10Hz WS 推送
 - ✅ 数据驱动：改 `scenarios/campus_basic.yaml` 即可改车辆数/电量/停车区
+
+## R5.1 真实机器人数据源（`robot_source.py`）
+
+把 MockRobot 换成 Gazebo + Nav2 的真实位姿，**不改任何契约端点/字段**（前端仍读 `GET /api/robot` 与 WS `RobotTelemetry`）。
+
+| 项目 | 说明 |
+|------|------|
+| 开关 | `ROBOT_SOURCE=ros2`（默认 `mock`） |
+| 订阅 | `/odom`（`nav_msgs/Odometry`，BEST_EFFORT）、`/plan`（`nav_msgs/Path`） |
+| 写入 | 动作 `/navigate_to_pose`（发目标点）、服务 `/spawn_entity`（插 0.5×0.5×0.6 m 方块路障） |
+| 状态派生 | 有目标且在动 → `NAVIGATING`；注障后 1.5 s → `REPLANNING`；否则 `IDLE`（枚举仍为契约固定值） |
+| 单位 | **场景/前端是分米，ROS 是米**：内部 `SCENE_UNITS_PER_METER=10`，出口 ×10、入口 ÷10（`(70,40)` ↔ world `(7.0,4.0)`） |
+| 降级 | `rclpy` 缺失、`/odom` 超时（默认 6 s）、ROS 初始化失败 → 自动回 MockRobot，并在启动日志打印原因 |
+| SOC | 仍由后端能源模型给出（ROS 侧没有电池模型），真实源只覆盖位姿/朝向/速度/路径/状态 |
+
+启动（ROS 侧已起 Gazebo + Nav2 时）：
+```bash
+source /opt/ros/humble/setup.bash
+ROBOT_SOURCE=ros2 uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
+未设 `ROBOT_SOURCE` 或 ROS 侧未启动时行为与 R1.2 完全一致（Mock 闭环）。
+
+实测（2026-11-27，WSL2 + Gazebo 11 + Nav2 Humble，脚本直连 `robot_source`）：
+- `/api/robot` 视图返回 `x=69.995, y=40.003`（基站场景坐标），`soc=100` 来自能源模型，`status=IDLE`
+- 发目标点 `(70,10)`（world `7.0,1.0`）→ `NAVIGATING`，`planned_path` 64 点，位姿持续更新
+- 行驶中 `POST /api/demo/obstacle` 等价调用 → `robot_reaction=REPLANNING`，1 s 内状态出现 `REPLANNING`，随后继续导航
+- `gz model -m web_obs_1 -p` → `7 2.6 0.3 0 -0 0`，确认方块真进了 world（单位换算正确）
+- 目标点执行完毕后 `status=IDLE`、停在 B 区附近 `(71.0, 11.2)`
 
 ## 启动
 ```bash
@@ -35,13 +63,15 @@ curl http://localhost:8000/api/robot
 ## 测试
 ```bash
 pytest tests/test_r12_mock.py -v
+pytest tests/test_r51_robot_source.py -v   # R5.1：双源工厂 / 降级 / 单位换算 / 覆盖层接线
 ```
 覆盖：场景加载、调度可复现、有效车辆过滤、能源公式、控制状态机、自动完成两批、五路独立充电、WS 帧契约、障碍重规划。
 
 ## 目录
 - `config.py` — 场景 YAML 加载（数据驱动）
 - `scheduler.py` — 调度打分 + 跨区补位 + 能源估算（R2.2/R2.3）
-- `engine.py` — 仿真引擎：时钟 + MockRobot + 五路充电 + 事件
+- `engine.py` — 仿真引擎：时钟 + MockRobot + 五路充电 + 事件（R5.1 增加真实源覆盖层）
+- `robot_source.py` — R5.1：ROS 2 机器人源（/odom + /plan + 导航/注障），缺失时降级 Mock
 - `main.py` — FastAPI 端点 + WS
 
 ## 已知问题 / 未完成（按任务卡诚实记录）

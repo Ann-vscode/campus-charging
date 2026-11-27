@@ -1,6 +1,6 @@
 # 进度看板 — 校园共享电动车移动集群充电仿真系统
 
-> **当前状态：P4 完整前端阶段收尾（R4.1 实时地图 / R4.2 任务与五路通道 / R4.3 演示控制与日志导出 三项均已完成），下一步进入 P5 端到端联调（R5.1 Nav2 接入）**
+> **当前状态：P5 全系统集成进行中（R5.1 Nav2 接入：后端侧已完成并实机验证，待全栈 + 前端端到端联调）**
 > 更新时间：**2026-11-27** ｜ 维护人：协调层（阿岚）｜各 agent PR 合入后同步更新
 
 > 编号体系以原方案 docx 为准（P0–P8 / R0.1–R8.2）。请勿自造 R 编号——一个 R 对应一个 Issue + 一个分支 + 一个 PR。
@@ -12,14 +12,17 @@
 | 状态 | 数量 | 说明 |
 |------|------|------|
 | 已完成 | 14 | R0.1/R0.2/R1.1（契约冻结）+ 仓库骨架 + **R1.2 后端 Mock** + **R1.3 前端** + **R2.1 遥测** + **R2.2 调度器** + **R2.3 能源模型** + **R3.1 Gazebo 场景** + **R3.2 Nav2 导航** + **R3.3 动态路障重规划** + **R4.1 实时地图** + **R4.2 任务与五路通道面板** + **R4.3 演示控制与日志导出** |
+| 进行中 | 1 | **R5.1 Nav2 接入**：后端 `robot_source.py` 已完成并实机验证，剩全栈 + 前端联调 |
 | 待认领 | 0 | — |
-| 未开始 | 11 | R5.x / R6.x / R7.x / R8.x 待排期 |
+| 未开始 | 10 | R5.2/R5.3 / R6.x / R7.x / R8.x 待排期 |
 
 > 2026-11-19 验证：全量 pytest **72/72 PASS**（R1.2 14 + R2.1 17 + R2.2 27 + R2.3 14）；R3.1 Gazebo headless 实测机器人成功 spawn、/cmd_vel /odom /scan /imu 话题齐全、无致命错误；修复能源模型倍速偏差 bug（按实际位移积分，能耗与倍速无关）。WSL2+ROS2 Humble 已可由助手侧直接调用。
 
 > 2026-11-20 验证：R3.2 三区各 3 次共 **9/9 到达**（最大误差 0.191 m）；R3.3 两组验收——绕障 **3/3 到达**（最小体表间隙 0.08 m、无碰撞）、完全阻断 **0/2 到达**（规划器持续 `failed to create plan`，作为无解证据）；另加可点面板手动放路障，出发前放置→基站到 B 区绕行 0.182 m 到达、间隙 0.93 m。**口径边界：R3.3 为"静态插入路障"，尚不含移动障碍；A/B 线尚未打通，"自动充电"仍属 R5.1。**
 
 > 2026-11-27 验证（P4 前端）：`npm run build`（tsc --noEmit + vite build）PASS；无头浏览器 CDP 实测「启动系统 → 点击地图放置临时路障 → 导出 CSV/JSON」全链路通过——地图点击场景坐标 (60,25) 回传 (59.9,24.9)（误差 0.1 m，仅点位取整）、地图渲染 1 个临时路障、两条事件（障碍检测/触发重规划）带真实坐标、CSV（UTF-8 BOM，10 列，含「数据性质=仿真模式·模拟车辆数据」）与 JSON（meta+events，可被解析）均落地成功；截图 `D:\WSL\r43_ui.png`、`r43_ui_events.png`。**口径边界：前端仍跑内置 Mock，尚未接入真实后端/ROS 2（属 R5.1）；界面「临时路障」是 Mock 事件 + 图形，不代表导航器真实重规划。**
+
+> 2026-11-27 验证（R5.1 后端侧）：`backend/robot_source.py` 接入真实 ROS 2，**不改契约**（仍走 `GET /api/robot` 与 WS `RobotTelemetry`）。WSL2 实跑 Gazebo 11 + Nav2 Humble：`ROBOT_SOURCE=ros2` 后 `/api/robot` 返回 `(69.995, 40.003)`（场景分米，SOC 仍取后端能源模型 100）、发目标 `(70,10)` → `NAVIGATING`、`planned_path` 64 点、位姿逐帧更新；行驶中注入路障 → `robot_reaction=REPLANNING` 且 1 s 内状态显示 `REPLANNING`，`gz model -m web_obs_1 -p` 返回 `7 2.6 0.3` 证明方块真进了 world；到达后 `IDLE`、停在 `(71.0, 11.2)`。单位口径：场景/前端是**分米**、ROS 是**米**，`SCENE_UNITS_PER_METER=10` 统一换算（此前若直接透传会把机器人画偏 10 倍，已修）。降级：`rclpy` 缺失 / `/odom` 6 s 无数据 / 初始化失败 → 自动回 MockRobot 并打印原因。单测 `tests/test_r51_robot_source.py` **17/17 PASS**（双源工厂、降级、单位换算、覆盖层不覆盖 SOC、REPLANNING 优先级）。**未完成：FastAPI 全栈 + 前端 `VITE_USE_MOCK=false` 联动（WSL 系统 Python 缺 fastapi/uvicorn，需装隔离 venv 后验证）**
 
 > 「点图放路障」有两套，别混为一谈（2026-11-27 澄清）：① **`robot_sim/scripts/goal_panel.py`（2026-11-20 已实现，真实链路）**——tkinter 面板小地图左键点击 → `/spawn_entity` 在 Gazebo 生成 0.5×0.5×0.6 m 方块 → Nav2 costmap 吃到 → 真实绕行；含右键撤销/清除全部、0.8 m 离车校验、0.65 m 间距校验、0.35 s 去抖、`/tmp/goal_panel.pid` 单实例锁、3 m 雷达虚线圈，实测终点误差 0.182 m / 最小间隙 0.93 m / 路径 5.1 m，见 `robot_sim/README.md` §2.3 与 `results/figs/ui_obstacle_demo.gif|png`。② **网页地图（2026-11-27 新增，Mock 链路）**——只在前端 Mock 状态里加图形与 `OBSTACLE_DETECTED`/`REPLAN_TRIGGERED` 事件，**不调用 `/spawn_entity`、不驱动 Nav2**，属 R4.3「路障」验收的前端侧实现。两套不要互相替代，答辩按对象区分措辞。
 
@@ -46,7 +49,7 @@
 | R4.1 | 校园实时地图 | P4 | 已完成 | 前端 agent | R1.3 | SVG（viewBox 1460×500，10 px/m）：基站、A12/B10/C8 车位、车辆编号与电量填充色、状态描边、目标车白环、机器人三角朝向、已走/规划路径、静态与临时障碍、图例；点击地图可按场景坐标放临时路障 |
 | R4.2 | 任务与五路充电面板 | P4 | 已完成 | 前端 agent | R4.1 | 任务面板（当前任务/5 目标车/机器人状态与电量/本批 x/5）；五路卡片固定 5 张、状态机各自独立渲染，单路故障只染红本卡（CH1–CH5 布局 1700px 以下缩字号防裁切） |
 | R4.3 | 演示控制与日志 | P4 | 已完成 | 前端 agent | R4.1 | 启动/暂停/恢复/复位 + 1x/10x/60x + 添加临时路障（按状态禁用，无死按钮）；事件日志 17 类中文筛选、最新在上；**日志导出 CSV/JSON**（作业：CSV 带 BOM+「数据性质」列，JSON 带 meta），CDP 全链路实测见 `scripts/r43_ui_check.mjs` |
-| R5.1 | Nav2 接入（含降级） | P5 | 未开始 | 机器人 agent | R3.3,R1.2 | Nav2 不稳可退 MockRobot |
+| R5.1 | Nav2 接入（含降级） | P5 | 进行中 | 机器人+后端 agent | R3.3,R1.2 | **后端侧已完成并实机验证**：`backend/robot_source.py` 用 `/odom`+`/plan` 填 `GET /api/robot`/WS 既有字段，`/navigate_to_pose` 发目标、`/spawn_entity` 插方块，`ROBOT_SOURCE=ros2` 开启，缺 rclpy/`/odom` 超时自动回 MockRobot；单位换算 10（场景分米↔ROS 米）；15 项单测 PASS；实测 `/api/robot` 返回 (69.995,40.003)、发 (70,10) 后 NAVIGATING+计划 64 点、注障后 1 s 内 REPLANNING、`gz model` 确认 `web_obs_1` 在 world (7,2.6)。**待办：FastAPI 全栈 + 前端 `VITE_USE_MOCK=false` 端到端联调（WSL 缺 fastapi/uvicorn）** |
 | R5.2 | 自动对接抽象 | P5 | 未开始 | 机器人+后端 agent | R5.1,R2.3 | 正常/重试/跳过三种 |
 | R5.3 | 五路充电与连续任务 | P5 | 未开始 | 后端 agent | R5.2 | 连续≥3 批无人工确认 |
 | R6.1 | 低压小车演示 | P6 | 未开始 | 实体 agent | R5.3（可选） | 不阻塞核心验收 |

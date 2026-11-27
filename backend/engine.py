@@ -67,7 +67,36 @@ class SimulationEngine:
         self.scene = scene or load_scenario()
         self._lock = threading.RLock()
         self._subscribers: set = set()   # asyncio Queue 集合（在 main 中注册）
+        self.robot_source = None         # R5.1：None / MockRobotSource / Ros2RobotSource
         self.reset(seed=self.scene.seed)
+
+    # ---------- R5.1 真实机器人数据源 ----------
+    def attach_robot_source(self, source) -> None:
+        """挂上机器人数据源；`source.snapshot()` 返回 None 时继续用 Mock 状态机。"""
+        self.robot_source = source
+
+    def _robot_overlay(self) -> Optional[dict]:
+        """真实 ROS 2 位姿覆盖层：只覆盖运动学字段，SOC 仍由能源模型给出。"""
+        src = self.robot_source
+        if src is None:
+            return None
+        try:
+            snap = src.snapshot()
+        except Exception:
+            return None
+        return snap or None
+
+    def robot_view(self) -> dict:
+        """`GET /api/robot` 用的机器人视图（契约字段不变，仅数值来源可切换）。"""
+        with self._lock:
+            view = asdict(self.robot)
+            snap = self._robot_overlay()
+            if snap:
+                for k in ("x", "y", "heading", "speed", "status",
+                          "planned_path", "traveled_path"):
+                    if k in snap:
+                        view[k] = snap[k]
+            return view
 
     # ---------- 生命周期 ----------
     def reset(self, seed: Optional[int] = None):
@@ -437,26 +466,42 @@ class SimulationEngine:
             self.obstacles.append(obs)
             self._emit("OBSTACLE_DETECTED", message=f"临时障碍 O-{self._obs_seq:06d} 已注入（仿真数据）")
             reaction = "IDLE"
-            if self._phase == "TO_ZONE":
+            moving = self._phase == "TO_ZONE"
+            snap = self._robot_overlay()
+            if snap and snap.get("status") in ("NAVIGATING", "REPLANNING"):
+                moving = True
+            if moving:
                 self._emit("REPLAN_TRIGGERED", message="检测到临时障碍，触发重新规划（仿真数据）")
                 reaction = "REPLANNING"
             obs["robot_reaction"] = reaction
-            return obs
+
+        # R5.1：真实链路下同时把方块放进 Gazebo（与 goal_panel 面板同一机制）
+        src = self.robot_source
+        if src is not None and getattr(src, "active", False):
+            try:
+                src.inject_obstacle(float(x), float(y), float(radius))
+            except Exception:
+                pass
+        return obs
 
     # ---------- 快照 / WS 帧 ----------
     def frame(self) -> dict:
         with self._lock:
             r = self.robot
-            msgs = [{
-                "type": "RobotTelemetry",
-                "payload": {
-                    "robot_id": r.robot_id, "x": round(r.x, 3), "y": round(r.y, 3),
-                    "heading": round(r.heading, 2), "speed": round(r.speed, 3),
-                    "soc": round(r.soc, 2), "status": r.status,
-                    "planned_path": r.planned_path, "traveled_path": r.traveled_path,
-                    "timestamp": now_iso(),
-                },
-            }]
+            robot_payload = {
+                "robot_id": r.robot_id, "x": round(r.x, 3), "y": round(r.y, 3),
+                "heading": round(r.heading, 2), "speed": round(r.speed, 3),
+                "soc": round(r.soc, 2), "status": r.status,
+                "planned_path": r.planned_path, "traveled_path": r.traveled_path,
+                "timestamp": now_iso(),
+            }
+            snap = self._robot_overlay()
+            if snap:
+                for k in ("x", "y", "heading", "speed", "status",
+                          "planned_path", "traveled_path"):
+                    if k in snap:
+                        robot_payload[k] = snap[k]
+            msgs = [{"type": "RobotTelemetry", "payload": robot_payload}]
             # 每帧推 5 辆，按帧序号轮转，覆盖全部 30 辆
             self._frame_seq = getattr(self, "_frame_seq", 0) + 1
             all_v = list(self.vehicles.values())
@@ -483,10 +528,17 @@ class SimulationEngine:
 
     def snapshot(self) -> dict:
         with self._lock:
+            robot = asdict(self.robot)
+            snap = self._robot_overlay()
+            if snap:
+                for k in ("x", "y", "heading", "speed", "status",
+                          "planned_path", "traveled_path"):
+                    if k in snap:
+                        robot[k] = snap[k]
             return {
                 "type": "snapshot", "simulation": True, "timestamp": now_iso(),
                 "vehicles": list(self.vehicles.values()),
-                "robot": asdict(self.robot),
+                "robot": robot,
                 "tasks": [asdict(t) for t in self.tasks],
                 "events": list(self.events),
             }

@@ -39,6 +39,24 @@ async def _tick_loop():
 async def lifespan(app: FastAPI):
     global mqtt_bridge
     task = asyncio.create_task(_tick_loop())
+    # R5.1：可选把机器人数据源切到真实 ROS 2（/odom + /plan + /spawn_entity），
+    # 默认 mock；ROS 侧不在线时自动降级回 MockRobot（不阻塞后端主功能）。
+    try:
+        from .robot_source import build_robot_source
+    except Exception as e:  # pragma: no cover
+        print(f"[仿真] 机器人源模块加载失败（保持 Mock）: {e}")
+        build_robot_source = None
+    if build_robot_source is not None:
+        try:
+            source = build_robot_source()
+            engine.attach_robot_source(source)
+            diag = source.diagnostics()
+            if diag.get("kind") == "ros2" and diag.get("active"):
+                print(f"[仿真] 机器人数据源 = ROS 2 真实链路 {diag}")
+            else:
+                print(f"[仿真] 机器人数据源 = MockRobot（{diagnostics_reason(diag)}）")
+        except Exception as e:
+            print(f"[仿真] 机器人源初始化失败（保持 Mock）: {e}")
     # R2.1：可选启用 MQTT 遥测接入，默认关闭，不影响 R1.2 闭环
     if os.environ.get("CAMPUS_MQTT_ENABLED", "0") == "1":
         try:
@@ -50,8 +68,19 @@ async def lifespan(app: FastAPI):
             mqtt_bridge = None
     yield
     task.cancel()
+    if engine.robot_source is not None:
+        try:
+            engine.robot_source.shutdown()
+        except Exception:
+            pass
     if mqtt_bridge is not None:
         mqtt_bridge.stop()
+
+
+def diagnostics_reason(diag: dict) -> str:
+    if diag.get("kind") == "ros2":
+        return (diag.get("fallback_reason") or "ROS 2 未连通")
+    return os.environ.get("ROBOT_SOURCE", "mock") + "（未启用 ROS 2）"
 
 
 app = FastAPI(title="校园共享电动车充电仿真后端（仿真数据）", version="1.0.0", lifespan=lifespan)
@@ -115,8 +144,8 @@ def get_vehicles(zone: Optional[str] = None, status: Optional[str] = None,
 
 @app.get("/api/robot")
 def get_robot():
-    from dataclasses import asdict
-    return envelope(asdict(engine.robot))
+    # R5.1：真实 ROS 2 数据源在线时，返回实际位姿/路径；否则仍是 MockRobot
+    return envelope(engine.robot_view())
 
 
 @app.get("/api/tasks")
