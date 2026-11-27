@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
@@ -135,9 +136,12 @@ class SimulationEngine:
             self._phase = "IDLE"           # IDLE/TO_ZONE/DOCKING/CHARGING/DEPART/RETURN/RECHARGE
             self._phase_t = 0.0
             self._phase_dur = 0.0
+            self._phase_wall = time.monotonic()   # 真链路用的挂钟起点
             self._active_batch: List[str] = []
             self._batch_zone: Optional[str] = None
             self._need_recharge = False
+            # 演示/验收用：强制指定本批目标区（None = 按"离机器人最近的区"自动选）
+            self.zone_focus: Optional[str] = None
             # R5.2：对接站位与重试计数（场景坐标/分米）
             self._dock_attempts = 0
             self._dock_anchor = (s.base[0], s.base[1])
@@ -235,49 +239,33 @@ class SimulationEngine:
             return self.frame()
 
     def _advance(self, dt: float):
-        """推进 MockRobot 状态机与五路充电。"""
+        """推进状态机与五路充电。
+
+        真链路（`ROBOT_SOURCE=ros2`）下位姿来自 `/odom`，相位推进改为"按实际到位/超时"判定；
+        Mock 链路仍是原来的等比插值。两条路共用后面的 DOCKING / CHARGING / DEPART / RECHARGE 逻辑。
+        """
         s = self.scene
         r = self.robot
+        real = self._real_active()
+        if real:
+            self._sync_from_source()       # 先把 /odom 同步进引擎，扣能也按真实位移算
         ph = self._phase
 
         if ph == "IDLE":
-            # 选取一个批次：优先机器人当前所在区/最近区；使用动态车辆视图
-            nearest_zone = self._nearest_zone((r.x, r.y))
-            batch = sch.select_batch(s, self.vehicles, (r.x, r.y), r.soc,
-                                     zone_focus=nearest_zone)
-            if not batch:
-                return
-            if not sch.can_dispatch(s, batch, self.vehicles, (r.x, r.y), r.soc):
-                self._need_recharge = True
-                self._enter("RETURN", message="预计储能不足，先返回基站补能（仿真数据）")
-                return
-            self._batch_seq += 1
-            self._batch_zone = nearest_zone
-            self._active_batch = list(batch)   # batch 现为 vid 列表
-            self._emit("BATCH_CREATED", batch_id=f"B-{self._batch_seq:04d}",
-                       message=f"创建批次 B-{self._batch_seq:04d}，{len(batch)} 辆（仿真数据）")
-            # 分配通道并建立任务
-            for i, vid in enumerate(batch):
-                self._task_seq += 1
-                tid = f"T-{self._task_seq:04d}"
-                bid = f"B-{self._batch_seq:04d}"
-                t = Task(tid, bid, vid, self.vehicles[vid]["zone"], i + 1,
-                         status="PENDING", created_at=now_iso(), updated_at=now_iso())
-                self.tasks.append(t)
-                self.vehicles[vid]["status"] = "SELECTED"
-                self._emit("TASK_ASSIGNED", batch_id=bid, vehicle_id=vid,
-                           message=f"任务 {tid} 分配给机器人 R01（仿真数据）")
-            # 计算到首个目标的路径
-            target = self.vehicles[batch[0]]
-            r.planned_path = [[r.x, r.y], [target["x"], target["y"]]]
-            # R5.2：本批对接点 = 第一辆车的车位；重试计数从 0 起算
-            self._dock_anchor = (target["x"], target["y"])
-            self._dock_attempts = 0
-            self._enter("TO_ZONE", duration=self._path_len(r.planned_path) / s_base_speed(),
-                        message=f"机器人前往 {nearest_zone} 区（仿真数据）")
+            self._create_batch()
+            return
 
         elif ph == "TO_ZONE":
             self._phase_t += dt
+            if real:
+                # 真链路：等 Nav2 真到位（0.35 m 内且已停稳），超时则交给对接判定去 RETRY/SKIP
+                if self._arrived(self._dock_anchor):
+                    self._enter("DOCKING", duration=self.DOCK_SETTLE_S,
+                                message="机器人已到位（/odom 确认），开始对接（仿真数据）")
+                elif self._phase_elapsed > self.ARRIVE_TIMEOUT_S:
+                    self._enter("DOCKING", duration=self.DOCK_SETTLE_S,
+                                message="到位等待超时，进入对接判定（仿真数据）")
+                return
             r.speed = s_base_speed()
             frac = min(1.0, self._phase_t / max(0.001, self._phase_dur))
             old_x, old_y = r.x, r.y
@@ -294,7 +282,7 @@ class SimulationEngine:
 
         elif ph == "DOCKING":
             self._phase_t += dt
-            if self._phase_t >= self._phase_dur:
+            if self._phase_elapsed >= self._phase_dur:
                 # R5.2 对接三态：正常 / 重试 / 跳过（详见 backend/docking.py）
                 verdict = docking.evaluate(
                     batch=self._active_batch, vehicles=self.vehicles,
@@ -405,6 +393,10 @@ class SimulationEngine:
 
         elif ph == "RETURN":
             self._phase_t += dt
+            if real:
+                if self._arrived(s.base) or self._phase_elapsed > self.RETURN_TIMEOUT_S:
+                    self._arrive_base()
+                return
             r.speed = s_base_speed()
             frac = min(1.0, self._phase_t / max(0.001, self._phase_dur))
             old_x, old_y = r.x, r.y
@@ -416,12 +408,7 @@ class SimulationEngine:
             self._consume_move_energy(old_x, old_y)
             if frac >= 1.0:
                 r.speed = 0.0
-                self._emit("RETURN_BASE", message="机器人到达基站（仿真数据）")
-                if self.robot.soc <= s.low_energy_threshold or self._need_recharge:
-                    self._enter("RECHARGE", message="开始基站补能（仿真数据）")
-                else:
-                    self._need_recharge = False
-                    self._enter("IDLE", message="返回待命（仿真数据）")
+                self._arrive_base()
 
         elif ph == "RECHARGE":
             self._phase_t += dt
@@ -434,16 +421,135 @@ class SimulationEngine:
                 self._emit("RECHARGE_DONE", message="机器人补能完成（仿真数据）")
                 self._enter("IDLE", message="补能完成，恢复待命（仿真数据）")
 
+    # ---------- R5.2 真链路：/odom 到位判定 ----------
+    ARRIVE_TOL = 3.5            # 场景单位（分米）= 0.35 m，与 docking.TOLERANCE_SCENE 一致
+    ARRIVE_TIMEOUT_S = 120.0    # 等 Nav2 到位的挂钟超时（秒）
+    RETURN_TIMEOUT_S = 150.0    # 返基站等待超时
+    DOCK_SETTLE_S = 1.0         # 到位后停稳 1 s 再判对接
+    GOAL_STOP_SPEED = 0.06      # m/s，低于此值才算"停稳"
+
+    def _real_active(self) -> bool:
+        src = self.robot_source
+        return bool(src is not None and getattr(src, "active", False))
+
+    @property
+    def _phase_elapsed(self) -> float:
+        """相位已历时：真链路按挂钟算，Mock 按仿真秒算（倍速才有效）。"""
+        if self._real_active():
+            return time.monotonic() - self._phase_wall
+        return self._phase_t
+
+    def _sync_from_source(self) -> bool:
+        """把 `/odom` 位姿同步进引擎内部 robot，并按真实位移扣储能。"""
+        snap = self._robot_overlay()
+        if not snap:
+            return False
+        r = self.robot
+        old = (r.x, r.y)
+        r.x = float(snap.get("x", r.x))
+        r.y = float(snap.get("y", r.y))
+        r.heading = float(snap.get("heading", r.heading))
+        r.speed = float(snap.get("speed", r.speed))
+        if snap.get("planned_path"):
+            r.planned_path = snap["planned_path"]
+        if snap.get("traveled_path"):
+            r.traveled_path = snap["traveled_path"]
+        self._consume_move_energy(old[0], old[1])
+        return True
+
+    def _arrived(self, target) -> bool:
+        """真链路到位判定：距目标 ≤ 0.35 m 且已停稳。无 /odom 数据时返回 False。"""
+        if not self._real_active() or not self._robot_overlay():
+            return False
+        r = self.robot
+        dist = sch.distance((r.x, r.y), (float(target[0]), float(target[1])))
+        return dist <= self.ARRIVE_TOL and abs(r.speed) <= self.GOAL_STOP_SPEED
+
+    def _send_goal_scene(self, target) -> bool:
+        """把场景坐标（分米）的目标点交给 Nav2（源内部换回米）。"""
+        src = self.robot_source
+        if src is None or not getattr(src, "active", False):
+            return False
+        try:
+            dx = float(target[0]) - self.robot.x
+            dy = float(target[1]) - self.robot.y
+            yaw = math.degrees(math.atan2(dy, dx)) if (dx or dy) else float(self.robot.heading)
+            return bool(src.send_goal(float(target[0]), float(target[1]), yaw))
+        except Exception:
+            return False
+
+    def _create_batch(self) -> bool:
+        """选批次 → 建任务 → 定对接点 → 进入 TO_ZONE（真链路在这里发 Nav2 目标）。"""
+        s = self.scene
+        r = self.robot
+        real = self._real_active()
+        # 选取一个批次：优先机器人当前所在区/最近区；使用动态车辆视图
+        nearest_zone = self._nearest_zone((r.x, r.y))
+        batch = sch.select_batch(s, self.vehicles, (r.x, r.y), r.soc,
+                                 zone_focus=nearest_zone)
+        if not batch:
+            return False
+        if not sch.can_dispatch(s, batch, self.vehicles, (r.x, r.y), r.soc):
+            self._need_recharge = True
+            self._enter("RETURN", message="预计储能不足，先返回基站补能（仿真数据）")
+            return False
+        self._batch_seq += 1
+        self._batch_zone = nearest_zone
+        self._active_batch = list(batch)
+        self._emit("BATCH_CREATED", batch_id=f"B-{self._batch_seq:04d}",
+                   message=f"创建批次 B-{self._batch_seq:04d}，{len(batch)} 辆（仿真数据）")
+        for i, vid in enumerate(batch):
+            self._task_seq += 1
+            tid = f"T-{self._task_seq:04d}"
+            bid = f"B-{self._batch_seq:04d}"
+            t = Task(tid, bid, vid, self.vehicles[vid]["zone"], i + 1,
+                     status="PENDING", created_at=now_iso(), updated_at=now_iso())
+            self.tasks.append(t)
+            self.vehicles[vid]["status"] = "SELECTED"
+            self._emit("TASK_ASSIGNED", batch_id=bid, vehicle_id=vid,
+                       message=f"任务 {tid} 分配给机器人 R01（仿真数据）")
+        target = self.vehicles[batch[0]]
+        # R5.2：本批对接点 = 第一辆车的车位；重试计数从 0 起算
+        self._dock_anchor = (target["x"], target["y"])
+        self._dock_attempts = 0
+        if real:
+            # 真链路：路径由 /plan 回传，目标点由 _enter 发给 Nav2
+            self._enter("TO_ZONE", message=f"机器人前往 {nearest_zone} 区（仿真数据）")
+        else:
+            r.planned_path = [[r.x, r.y], [target["x"], target["y"]]]
+            self._enter("TO_ZONE", duration=self._path_len(r.planned_path) / s_base_speed(),
+                        message=f"机器人前往 {nearest_zone} 区（仿真数据）")
+        return True
+
+    def _arrive_base(self):
+        s = self.scene
+        self._emit("RETURN_BASE", message="机器人到达基站（仿真数据）")
+        if self.robot.soc <= s.low_energy_threshold or self._need_recharge:
+            self._enter("RECHARGE", message="开始基站补能（仿真数据）")
+        else:
+            self._need_recharge = False
+            self._enter("IDLE", message="返回待命（仿真数据）")
+
     def _enter(self, phase: str, duration: float = 0.0, message: str = ""):
-        """状态迁移；message 仅作为可选的状态变更记录事件。"""
+        """状态迁移；message 仅作为可选的状态变更记录事件。
+
+        真链路（ROS 2）下：进入导航相位时立即把场景坐标目标点发给 Nav2，
+        返回相位则发基站目标点；相位推进由 `/odom` 到位/超时决定，不靠定时器。
+        """
         self._phase = phase
         self._phase_t = 0.0
         self._phase_dur = duration
+        self._phase_wall = time.monotonic()
         self.robot.status = {
             "IDLE": "IDLE", "TO_ZONE": "NAVIGATING", "DOCKING": "DOCKING",
             "CHARGING": "CHARGING", "DEPART": "NAVIGATING",
             "RETURN": "RETURNING", "RECHARGE": "RECHARGING",
         }.get(phase, phase)
+        if self._real_active():
+            if phase == "TO_ZONE":
+                self._send_goal_scene(self._dock_anchor)
+            elif phase == "RETURN":
+                self._send_goal_scene(self.scene.base)
 
     def _start_charging(self):
         s = self.scene
@@ -483,6 +589,8 @@ class SimulationEngine:
         return None
 
     def _nearest_zone(self, pos) -> str:
+        if self.zone_focus:
+            return self.zone_focus
         centers = {}
         for z in self.scene.zones:
             vs = [v for v in self.scene.vehicles if v.zone == z["id"]]

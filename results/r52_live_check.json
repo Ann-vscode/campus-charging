@@ -1,0 +1,260 @@
+{
+  "simulation": true,
+  "generated_at": "2026-11-27T18:24:56+0800",
+  "scenario": "campus_basic.yaml（仿真数据）",
+  "flow": "A 区门口 → 引擎派单 B 区 → /odom 到位 → 对接 → 五路充电",
+  "goals": [
+    {
+      "t": 1.65,
+      "scene": [
+        20.0,
+        40.0
+      ],
+      "world_m": [
+        2.0,
+        4.0
+      ],
+      "ok": true
+    },
+    {
+      "t": 32.47,
+      "scene": [
+        54.0,
+        14.0
+      ],
+      "world_m": [
+        5.4,
+        1.4
+      ],
+      "ok": true
+    }
+  ],
+  "timeline": [
+    {
+      "t": 0.0,
+      "phase": "START",
+      "x": 69.996,
+      "y": 40.003,
+      "detail": "odom 首帧"
+    },
+    {
+      "t": 32.35,
+      "phase": "AT_A",
+      "x": 21.46,
+      "y": 40.925,
+      "detail": "A 区门口到位"
+    },
+    {
+      "t": 32.47,
+      "phase": "TO_ZONE",
+      "x": 21.43,
+      "y": 40.91
+    },
+    {
+      "t": 60.03,
+      "phase": "DOCKING",
+      "x": 52.37,
+      "y": 14.95
+    },
+    {
+      "t": 61.04,
+      "phase": "CHARGING",
+      "x": 52.62,
+      "y": 14.86
+    }
+  ],
+  "docking": {
+    "outcome": "NORMAL",
+    "reason": "机器人到位（偏差 0.16 m）",
+    "dockable": [
+      "B06",
+      "B10",
+      "B03",
+      "B02",
+      "B09"
+    ],
+    "skipped": [],
+    "attempts": 0
+  },
+  "dock_history": [
+    {
+      "outcome": "NORMAL",
+      "reason": "机器人到位（偏差 0.16 m）",
+      "dockable": [
+        "B06",
+        "B10",
+        "B03",
+        "B02",
+        "B09"
+      ],
+      "skipped": [],
+      "attempts": 0
+    }
+  ],
+  "channels": [
+    {
+      "id": "CH1",
+      "state": "CHARGING",
+      "vehicle_id": "B06",
+      "t_total_s": 330.2
+    },
+    {
+      "id": "CH2",
+      "state": "CHARGING",
+      "vehicle_id": "B10",
+      "t_total_s": 406.0
+    },
+    {
+      "id": "CH3",
+      "state": "CHARGING",
+      "vehicle_id": "B03",
+      "t_total_s": 270.7
+    },
+    {
+      "id": "CH4",
+      "state": "CHARGING",
+      "vehicle_id": "B02",
+      "t_total_s": 211.1
+    },
+    {
+      "id": "CH5",
+      "state": "CHARGING",
+      "vehicle_id": "B09",
+      "t_total_s": 173.2
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "T-0001",
+      "vehicle_id": "B06",
+      "zone": "B",
+      "channel": 1,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0002",
+      "vehicle_id": "B10",
+      "zone": "B",
+      "channel": 2,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0003",
+      "vehicle_id": "B03",
+      "zone": "B",
+      "channel": 3,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0004",
+      "vehicle_id": "B02",
+      "zone": "B",
+      "channel": 4,
+      "status": "CHARGING",
+      "progress": 0.0
+    },
+    {
+      "task_id": "T-0005",
+      "vehicle_id": "B09",
+      "zone": "B",
+      "channel": 5,
+      "status": "CHARGING",
+      "progress": 0.0
+    }
+  ],
+  "events": [
+    {
+      "type": "SIM_STARTED",
+      "vehicle_id": "",
+      "batch_id": "",
+      "message": "仿真已启动（仿真数据）"
+    },
+    {
+      "type": "BATCH_CREATED",
+      "vehicle_id": "",
+      "batch_id": "B-0001",
+      "message": "创建批次 B-0001，5 辆（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "B06",
+      "batch_id": "B-0001",
+      "message": "任务 T-0001 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "B10",
+      "batch_id": "B-0001",
+      "message": "任务 T-0002 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "B03",
+      "batch_id": "B-0001",
+      "message": "任务 T-0003 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "B02",
+      "batch_id": "B-0001",
+      "message": "任务 T-0004 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "TASK_ASSIGNED",
+      "vehicle_id": "B09",
+      "batch_id": "B-0001",
+      "message": "任务 T-0005 分配给机器人 R01（仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "B06",
+      "batch_id": "B-0001",
+      "message": "车辆 B06 对接成功（仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "B10",
+      "batch_id": "B-0001",
+      "message": "车辆 B10 对接成功（仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "B03",
+      "batch_id": "B-0001",
+      "message": "车辆 B03 对接成功（仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "B02",
+      "batch_id": "B-0001",
+      "message": "车辆 B02 对接成功（仿真数据）"
+    },
+    {
+      "type": "DOCK_OK",
+      "vehicle_id": "B09",
+      "batch_id": "B-0001",
+      "message": "车辆 B09 对接成功（仿真数据）"
+    }
+  ],
+  "final_pose": {
+    "x": 52.623,
+    "y": 14.855,
+    "speed": 0.0,
+    "status": "IDLE"
+  },
+  "robot_soc": 99.06,
+  "anchor": [
+    54.0,
+    14.0
+  ],
+  "checks": {
+    "goal_sent_to_zone_B": true,
+    "arrived_by_odom": true,
+    "docking_outcome": "NORMAL",
+    "dock_ok_count": 5,
+    "charging_channels": 5
+  }
+}

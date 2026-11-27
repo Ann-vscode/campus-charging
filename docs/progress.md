@@ -11,10 +11,10 @@
 
 | 状态 | 数量 | 说明 |
 |------|------|------|
-| 已完成 | 14 | R0.1/R0.2/R1.1（契约冻结）+ 仓库骨架 + **R1.2 后端 Mock** + **R1.3 前端** + **R2.1 遥测** + **R2.2 调度器** + **R2.3 能源模型** + **R3.1 Gazebo 场景** + **R3.2 Nav2 导航** + **R3.3 动态路障重规划** + **R4.1 实时地图** + **R4.2 任务与五路通道面板** + **R4.3 演示控制与日志导出** |
-| 进行中 | 2 | **R5.1 Nav2 接入**：后端 `robot_source.py` 已完成并实机验证，剩全栈 + 前端联调；**R5.2 自动对接抽象**：三态判定已落地并 14 项单测通过，剩"真链路用 odom 判到位" |
+| 已完成 | 15 | R0.1/R0.2/R1.1（契约冻结）+ 仓库骨架 + **R1.2 后端 Mock** + **R1.3 前端** + **R2.1 遥测** + **R2.2 调度器** + **R2.3 能源模型** + **R3.1 Gazebo 场景** + **R3.2 Nav2 导航** + **R3.3 动态路障重规划** + **R4.1 实时地图** + **R4.2 任务与五路通道面板** + **R4.3 演示控制与日志导出** + **R5.2 自动对接抽象** |
+| 进行中 | 2 | **R5.1 Nav2 接入**：后端 `robot_source.py` 已完成并实机验证，剩全栈 + 前端联调；**R5.3 五路充电与连续任务**：连续 3 批 + 通道释放已在 Mock 验证，待解"跨区批次多站点"与"低电返基站可达性" |
 | 待认领 | 0 | — |
-| 未开始 | 9 | R5.3 / R6.x / R7.x / R8.x 待排期 |
+| 未开始 | 8 | R6.x / R7.x / R8.x 待排期 |
 
 > 2026-11-19 验证：全量 pytest **72/72 PASS**（R1.2 14 + R2.1 17 + R2.2 27 + R2.3 14）；R3.1 Gazebo headless 实测机器人成功 spawn、/cmd_vel /odom /scan /imu 话题齐全、无致命错误；修复能源模型倍速偏差 bug（按实际位移积分，能耗与倍速无关）。WSL2+ROS2 Humble 已可由助手侧直接调用。
 
@@ -25,6 +25,10 @@
 > 2026-11-27 验证（R5.1 后端侧）：`backend/robot_source.py` 接入真实 ROS 2，**不改契约**（仍走 `GET /api/robot` 与 WS `RobotTelemetry`）。WSL2 实跑 Gazebo 11 + Nav2 Humble：`ROBOT_SOURCE=ros2` 后 `/api/robot` 返回 `(69.995, 40.003)`（场景分米，SOC 仍取后端能源模型 100）、发目标 `(70,10)` → `NAVIGATING`、`planned_path` 64 点、位姿逐帧更新；行驶中注入路障 → `robot_reaction=REPLANNING` 且 1 s 内状态显示 `REPLANNING`，`gz model -m web_obs_1 -p` 返回 `7 2.6 0.3` 证明方块真进了 world；到达后 `IDLE`、停在 `(71.0, 11.2)`。单位口径：场景/前端是**分米**、ROS 是**米**，`SCENE_UNITS_PER_METER=10` 统一换算（此前若直接透传会把机器人画偏 10 倍，已修）。降级：`rclpy` 缺失 / `/odom` 6 s 无数据 / 初始化失败 → 自动回 MockRobot 并打印原因。单测 `tests/test_r51_robot_source.py` **17/17 PASS**（双源工厂、降级、单位换算、覆盖层不覆盖 SOC、REPLANNING 优先级）。**未完成：FastAPI 全栈 + 前端 `VITE_USE_MOCK=false` 联动（WSL 系统 Python 缺 fastapi/uvicorn，需装隔离 venv 后验证）**
 
 > 2026-11-27 网页 Mock 功能核对 + R5.2 起步：新增 `docs/frontend_mock_audit.md`，逐项盘点网页 Mock 的 **12 类功能 / 14 条可观察效果**（30 车种子数据、15 步剧本、7 状态车辆、6 状态机器人、地图 9 种渲染要素、Mock 点图放路障、5 路通道派生、12 类事件、CSV/JSON 导出、双数据源），并与面板真链路逐条对照：**13 条可覆盖**；**1 条不做**（倍速 1x/10x/60x——Gazebo 是物理实时，属 Mock 时钟产物）；**2 条改等价形式**（30 车位小地图改按区聚合、CSV 导出改由面板写 `results/` 文件）。R5.2 起步：`backend/docking.py` 实现对接三态（`NORMAL` 到位 ≤0.35 m / `RETRY` 未到位且有余量 / `SKIP` 离线·过期·重试耗尽），引擎接入——跳过车辆记 `DOCK_FAIL` + 任务 `FAILED`、通道号随剩余车辆重排、整批跳过则清空批次回 `IDLE`；另补契约已有的 `LOW_ENERGY` 事件。`tests/test_r52_docking.py` **14/14 PASS**，全项目 **86 passed**（不含因缺 paho-mqtt 被跳过的 MQTT 用例）。**剩余**：真链路以 `/odom` 实际到位触发 `DOCKING`（当前用引擎内部坐标）。
+
+> 2026-11-27 验证（R5.3 阶段一）：`tests/test_r53_continuous.py` 在 Mock 倍速 60 下确认**连做 3 批无人工确认**、每批占满 5 路、同车不重复派单、批间通道释放回 `EMPTY`；同时暴露两个待解项：① 批次会按契约跨区补位（`nearest_zone_if_short`），但引擎把混区批次当一次对接——用例 `test_each_batch_covers_single_zone` 以 `xfail` 记着这个缺口，R5.3 要改"按区多站点"；② 默认 30 车场景机器人 SOC 只掉到约 63%，到不了 20% 的 `RECHARGE` 阈值，返基站补能这条路径需要演示口径（调低初始 SOC 或加演示场景）。
+
+> 2026-11-27 验证（R5.2 真链路）：Gazebo 11 + Nav2 Humble 实跑 `backend/scripts/r52_live_check.py`——`/odom` 首帧 (69.996, 40.003) → 32 s 开到 A 区门口 (21.46, 40.93)（偏差 0.17 m）→ 引擎按 `zone_focus=B` 建批次 B-0001（B06/B10/B03/B02/B09）并发目标 `(54,14)`=world 5.4,1.4 → 60 s 由 `/odom` 判到位 (52.37, 14.95) → `DOCKING` → 偏差 **0.16 m** 判 `NORMAL` → **5 车 DOCK_OK、5 路 CHARGING**（单路 t_total 173–406 s）。证据 `results/r52_live_check.json`（时间线/事件/对接判定/通道）。**边界**：只验证到"开始充电"，充到 80% 按 3.5 kW 需 173–406 s 仿真秒，连续批次属 R5.3；机器人移动能耗仍按场景单位当米计（90.7 单位掉 0.94% SOC，按 10 单位/米应约 0.09%），绝对值小但 R2.3 复核时统一。
 
 > 「点图放路障」有两套，别混为一谈（2026-11-27 澄清）：① **`robot_sim/scripts/goal_panel.py`（2026-11-20 已实现，真实链路）**——tkinter 面板小地图左键点击 → `/spawn_entity` 在 Gazebo 生成 0.5×0.5×0.6 m 方块 → Nav2 costmap 吃到 → 真实绕行；含右键撤销/清除全部、0.8 m 离车校验、0.65 m 间距校验、0.35 s 去抖、`/tmp/goal_panel.pid` 单实例锁、3 m 雷达虚线圈，实测终点误差 0.182 m / 最小间隙 0.93 m / 路径 5.1 m，见 `robot_sim/README.md` §2.3 与 `results/figs/ui_obstacle_demo.gif|png`。② **网页地图（2026-11-27 新增，Mock 链路）**——只在前端 Mock 状态里加图形与 `OBSTACLE_DETECTED`/`REPLAN_TRIGGERED` 事件，**不调用 `/spawn_entity`、不驱动 Nav2**，属 R4.3「路障」验收的前端侧实现。两套不要互相替代，答辩按对象区分措辞。
 
@@ -52,8 +56,8 @@
 | R4.2 | 任务与五路充电面板 | P4 | 已完成 | 前端 agent | R4.1 | 任务面板（当前任务/5 目标车/机器人状态与电量/本批 x/5）；五路卡片固定 5 张、状态机各自独立渲染，单路故障只染红本卡（CH1–CH5 布局 1700px 以下缩字号防裁切） |
 | R4.3 | 演示控制与日志 | P4 | 已完成 | 前端 agent | R4.1 | 启动/暂停/恢复/复位 + 1x/10x/60x + 添加临时路障（按状态禁用，无死按钮）；事件日志 17 类中文筛选、最新在上；**日志导出 CSV/JSON**（作业：CSV 带 BOM+「数据性质」列，JSON 带 meta），CDP 全链路实测见 `scripts/r43_ui_check.mjs` |
 | R5.1 | Nav2 接入（含降级） | P5 | 进行中 | 机器人+后端 agent | R3.3,R1.2 | **后端侧已完成并实机验证**：`backend/robot_source.py` 用 `/odom`+`/plan` 填 `GET /api/robot`/WS 既有字段，`/navigate_to_pose` 发目标、`/spawn_entity` 插方块，`ROBOT_SOURCE=ros2` 开启，缺 rclpy/`/odom` 超时自动回 MockRobot；单位换算 10（场景分米↔ROS 米）；15 项单测 PASS；实测 `/api/robot` 返回 (69.995,40.003)、发 (70,10) 后 NAVIGATING+计划 64 点、注障后 1 s 内 REPLANNING、`gz model` 确认 `web_obs_1` 在 world (7,2.6)。**待办：FastAPI 全栈 + 前端 `VITE_USE_MOCK=false` 端到端联调（WSL 缺 fastapi/uvicorn）** |
-| R5.2 | 自动对接抽象 | P5 | 进行中 | 机器人+后端 agent | R5.1,R2.3 | 正常/重试/跳过三种。**已落地** `backend/docking.py`：到位（≤0.35 m）且在线→`NORMAL`；未到位且有重试余量→`RETRY`（不新增事件）；离线/过期或重试用尽→`SKIP`（`DOCK_FAIL`+任务 `FAILED`，其余通道照常充电）；引擎通道号随跳过重排；14 项单测 PASS。**剩余**：真链路用 `/odom` 实际到位判定（现在用引擎内部坐标） |
-| R5.3 | 五路充电与连续任务 | P5 | 未开始 | 后端 agent | R5.2 | 连续≥3 批无人工确认 |
+| R5.2 | 自动对接抽象 | P5 | 已完成 | 机器人+后端 agent | R5.1,R2.3 | 正常/重试/跳过三种。`backend/docking.py`：到位（≤0.35 m）且在线→`NORMAL`；未到位且有余量→`RETRY`（不新增事件）；离线/过期/重试用尽→`SKIP`（`DOCK_FAIL`+任务 `FAILED`，其余通道照常充电），通道号随跳过重排。**真链路**：`TO_ZONE` 发 `/navigate_to_pose`，每 tick 用 `/odom` 同步位姿，0.35 m 内且停稳才进 `DOCKING`，120 s 不到位→`RETRY`/`SKIP`；返基站同理。18 项单测 + 实机脚本 `backend/scripts/r52_live_check.py`（A 区门口 → 派 B 区 → 60 s 到位 0.16 m → 5 车 DOCK_OK、5 路充电） |
+| R5.3 | 五路充电与连续任务 | P5 | 进行中 | 后端 agent | R5.2 | 连续≥3 批无人工确认。**已验证**：倍速 60 下自动连做 3 批、每批占满 5 路、车辆不重复派单、批间通道释放（`tests/test_r53_continuous.py`）。**待解**：① 契约 `refill_rule=nearest_zone_if_short` 允许跨区补位，引擎目前把混区批次当"一次对接"（只去第一个车位就给 5 辆不同区的车开充），需改**按区多站点**；② 默认 30 车场景下机器人 SOC 只会掉到约 63%，**跑不到 20% 的返回补能阈值**，需决定演示口径（调低初始 SOC 或加演示场景）；③ 真链路连续 3 批未实跑（单批充电 173–406 s 实时） |
 | R6.1 | 低压小车演示 | P6 | 未开始 | 实体 agent | R5.3（可选） | 不阻塞核心验收 |
 | R6.2 | 五路 LED 演示板 | P6 | 未开始 | 实体 agent | R5.3 | 独立充电/完成/故障 |
 | R6.3 | 实体接入前端 | P6 | 未开始 | 实体+前端 agent | R6.1,R4.3 | "仿真/实体"标识 |

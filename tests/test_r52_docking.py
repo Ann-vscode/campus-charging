@@ -132,3 +132,79 @@ class TestEngineIntegration:
         assert "DOCK_FAIL" in {ev["type"] for ev in e.events}
         assert all(ch.state == "EMPTY" for ch in e.channels)
         assert all(t.status == "FAILED" for t in e.tasks)
+
+
+class FakeSource:
+    """假 ROS 2 数据源：位姿由测试直接改，用于验证"按 /odom 到位推进"。"""
+
+    kind = "fake"
+    fallback_reason = ""
+
+    def __init__(self, x: float, y: float, speed: float = 0.0):
+        self.active = True
+        self.x, self.y, self.speed = x, y, speed
+        self.goals: list = []
+        self.injected: list = []
+
+    def snapshot(self):
+        return {"robot_id": "R01", "x": self.x, "y": self.y, "heading": 90.0,
+                "speed": self.speed, "status": "NAVIGATING" if self.speed else "IDLE",
+                "planned_path": [], "traveled_path": []}
+
+    def send_goal(self, x, y, yaw_deg=0.0):
+        self.goals.append((round(x, 2), round(y, 2)))
+        return True
+
+    def inject_obstacle(self, x, y, radius=0.5):
+        self.injected.append((x, y, radius))
+        return True
+
+
+class TestRealLinkArrival:
+    """R5.2 剩余项：真链路下用 /odom 判到位才进入对接。"""
+
+    def _engine(self, x=70.0, y=40.0, speed=0.0):
+        e = SimulationEngine()
+        src = FakeSource(x, y, speed)
+        e.attach_robot_source(src)
+        e.DOCK_SETTLE_S = 0.0        # 测试里不等待停稳时间
+        e.zone_focus = "B"           # 固定目标区，避免依赖最近区推断
+        e.start(speed=1)
+        return e, src
+
+    def test_sends_real_goal_on_batch(self):
+        e, src = self._engine()
+        assert run_until(e, lambda en: bool(en.tasks))
+        anchor = e._dock_anchor
+        assert src.goals, "真链路必须把目标点发给 Nav2"
+        assert src.goals[-1] == (round(anchor[0], 2), round(anchor[1], 2))
+        assert e._phase == "TO_ZONE"
+
+    def test_does_not_interpolate_without_odom_motion(self):
+        e, src = self._engine()
+        assert run_until(e, lambda en: bool(en.tasks))
+        for _ in range(20):
+            e.tick()
+        assert (e.robot.x, e.robot.y) == (src.x, src.y), "真链路位姿只能来自 /odom"
+
+    def test_arrival_from_odom_triggers_docking(self):
+        e, src = self._engine()
+        assert run_until(e, lambda en: bool(en.tasks))
+        src.x, src.y = e._dock_anchor     # 模拟 Nav2 把车开到车位
+        src.speed = 0.0
+        assert run_until(e, lambda en: any(ch.state == "CHARGING" for ch in en.channels), 20)
+        assert e._last_docking["outcome"] == docking.NORMAL
+        assert len(e._last_docking["dockable"]) == 5
+        assert len([ev for ev in e.events if ev["type"] == "DOCK_OK"]) >= 5
+
+    def test_timeout_retries_then_skips(self):
+        e, src = self._engine()
+        e.ARRIVE_TIMEOUT_S = 0.0          # 立刻超时，但从未到位
+        assert run_until(e, lambda en: en._last_docking is not None, 10)
+        assert e._last_docking["outcome"] == docking.RETRY
+        assert len(src.goals) >= 2, "重试必须重新发目标点"
+
+        assert run_until(e, lambda en: en._last_docking is not None
+                         and en._last_docking["outcome"] == docking.SKIP, 10)
+        assert "DOCK_FAIL" in {ev["type"] for ev in e.events}
+        assert all(ch.state == "EMPTY" for ch in e.channels)

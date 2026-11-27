@@ -52,8 +52,21 @@ ROBOT_SOURCE=ros2 uvicorn backend.main:app --host 0.0.0.0 --port 8000
 - 对接点 = 本批第一辆车的车位；坐标系与引擎一致为**场景单位（分米）**，容差 `TOLERANCE_SCENE = 3.5`。
 - 跳过车辆后，剩余车辆重新绑定 `CH1..CHn`，任务 `channel` 字段同步重排；整批跳过则清空批次、回 `IDLE`。
 - 重试/跳过判定历史留在 `engine._dock_history`（最多 50 条），供验收取证。
-- 测试：`python3 -m pytest tests/test_r52_docking.py -q`（14 项）。
-- **已知限制**：真链路（`ROBOT_SOURCE=ros2`）下仍用引擎内部坐标判到位，尚未改为 `/odom` 实际位姿——属 R5.2 剩余项。
+- 测试：`python3 -m pytest tests/test_r52_docking.py -q`（18 项）。
+- **真链路到位判定**（`ROBOT_SOURCE=ros2`）：`TO_ZONE` 不再靠定时器，改为
+  ① `_enter("TO_ZONE")` 立即把场景坐标目标点发给 `/navigate_to_pose`；
+  ② 每 tick 用 `/odom` 同步位姿，`距目标 ≤ 0.35 m 且 |v| ≤ 0.06 m/s` 才进 `DOCKING`；
+  ③ 等 120 s 还没到位 → 进对接判定（`RETRY` 重新发目标 / 重试用尽 `SKIP`）；
+  ④ 返基站同理（`RETURN` 发基站目标 + 到位判定，超时 150 s）。
+  位姿只在真链路下由 `/odom` 驱动，Mock 仍是等比插值，互不干扰。
+- 验收脚本：`python3 backend/scripts/r52_live_check.py`（需 Gazebo + Nav2 已起），
+  先把车开到 A 区门口，再让引擎按 `zone_focus="B"` 派往 B 区，输出 `results/r52_live_check.json`。
+  2026-11-27 实跑：起点 (69.996, 40.003) → A 区门口到位 (21.46, 40.93) 用 32 s →
+  引擎发 `(54,14)`（world 5.4,1.4）→ 60 s 时 `/odom` 到位 (52.37,14.95) → 进 `DOCKING` →
+  偏差 0.16 m 判 `NORMAL` → 5 车 `DOCK_OK`、5 路 `CHARGING`（单路 t_total 173–406 s）。
+- **已知项**：机器人移动能耗按"场景单位当米"计算（`campus_basic.yaml` 的
+  `move_energy_per_100m_kwh=0.05`、触发器是场景分米），实测 90.7 单位只掉 0.94% SOC；
+  按 10 单位/米换算后应约 0.09%——绝对值很小但口径需在 R2.3 复核时统一。
 
 ## 启动
 ```bash
