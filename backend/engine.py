@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional
 
 from .config import Scene, Vehicle, load_scenario
+from . import docking
 from . import scheduler as sch
 
 UTC_FMT = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -137,6 +138,11 @@ class SimulationEngine:
             self._active_batch: List[str] = []
             self._batch_zone: Optional[str] = None
             self._need_recharge = False
+            # R5.2：对接站位与重试计数（场景坐标/分米）
+            self._dock_attempts = 0
+            self._dock_anchor = (s.base[0], s.base[1])
+            self._last_docking: Optional[dict] = None
+            self._dock_history: deque = deque(maxlen=50)
 
     def upsert_vehicle_telemetry(self, payload: dict) -> bool:
         """写入一条 MQTT 车辆遥测（R2.1）。未知 vehicle_id 返回 False。
@@ -264,6 +270,9 @@ class SimulationEngine:
             # 计算到首个目标的路径
             target = self.vehicles[batch[0]]
             r.planned_path = [[r.x, r.y], [target["x"], target["y"]]]
+            # R5.2：本批对接点 = 第一辆车的车位；重试计数从 0 起算
+            self._dock_anchor = (target["x"], target["y"])
+            self._dock_attempts = 0
             self._enter("TO_ZONE", duration=self._path_len(r.planned_path) / s_base_speed(),
                         message=f"机器人前往 {nearest_zone} 区（仿真数据）")
 
@@ -286,15 +295,53 @@ class SimulationEngine:
         elif ph == "DOCKING":
             self._phase_t += dt
             if self._phase_t >= self._phase_dur:
-                # 逐车对接：正常成功（重试/跳过为 R5.2 内容，此处 Mock 全部成功）
-                for tid in self._active_batch:
-                    t = self._find_task_by_vehicle(tid)
-                    if t and t.status == "PENDING":
+                # R5.2 对接三态：正常 / 重试 / 跳过（详见 backend/docking.py）
+                verdict = docking.evaluate(
+                    batch=self._active_batch, vehicles=self.vehicles,
+                    robot_pos=(r.x, r.y), anchor=self._dock_anchor,
+                    attempts=self._dock_attempts,
+                )
+                self._last_docking = {
+                    "outcome": verdict.outcome, "reason": verdict.reason,
+                    "dockable": list(verdict.dockable), "skipped": list(verdict.skipped),
+                    "attempts": verdict.attempts,
+                }
+                self._dock_history.append(dict(self._last_docking))
+                if verdict.outcome == docking.RETRY:
+                    # 重新导航回车位：不动车辆状态、不占通道（契约无 RETRY 事件类型）
+                    self._dock_attempts += 1
+                    self._enter("TO_ZONE",
+                                duration=self._path_len(r.planned_path) / s_base_speed(),
+                                message=f"对接未到位（{verdict.reason}），重新导航（仿真数据）")
+                    return
+                # 先处置跳过的车：任务 FAILED + DOCK_FAIL，通道留空
+                for vid in verdict.skipped:
+                    t = self._find_task_by_vehicle(vid)
+                    if t and t.status not in ("COMPLETED", "FAILED"):
+                        t.status = "FAILED"
+                        t.updated_at = now_iso()
+                        self._emit("DOCK_FAIL", batch_id=t.batch_id, vehicle_id=vid,
+                                   message=f"车辆 {vid} 对接跳过（{verdict.reason}）（仿真数据）")
+                    v = self.vehicles.get(vid)
+                    # 已选但被跳过的车回 PARKED；本来就 OFFLINE/STALE 的保持原状态
+                    if v and v["status"] == "SELECTED":
+                        v["status"] = "PARKED"
+                if not verdict.has_dockable:
+                    # 本批全部跳过：清空批次、释放通道、回待命
+                    self._active_batch = []
+                    self._reset_channels()
+                    self._enter("IDLE", message=f"本批对接全部跳过（{verdict.reason}）（仿真数据）")
+                    return
+                # 正常对接：逐车 DOCKING + DOCK_OK，然后五路充电
+                self._active_batch = list(verdict.dockable)
+                for vid in self._active_batch:
+                    t = self._find_task_by_vehicle(vid)
+                    if t and t.status in ("PENDING", "NAVIGATING"):
                         t.status = "DOCKING"
                         t.updated_at = now_iso()
-                        self.vehicles[tid]["status"] = "DOCKING"
-                        self._emit("DOCK_OK", batch_id=t.batch_id, vehicle_id=tid,
-                                   message=f"车辆 {tid} 对接成功（仿真数据）")
+                        self.vehicles[vid]["status"] = "DOCKING"
+                        self._emit("DOCK_OK", batch_id=t.batch_id, vehicle_id=vid,
+                                   message=f"车辆 {vid} 对接成功（仿真数据）")
                 self._start_charging()
                 self._enter("CHARGING", message="五路开始独立充电（仿真数据）")
 
@@ -345,12 +392,12 @@ class SimulationEngine:
                     self._emit("VEHICLE_DEPARTED", vehicle_id=vid,
                                message=f"车辆 {vid} 已完成充电（仿真数据）")
                 self._active_batch = []
-                for ch in self.channels:
-                    ch.state = "EMPTY"
-                    ch.vehicle_id = None
-                    ch.progress = 0.0
+                self._reset_channels()
                 if self.robot.soc <= s.low_energy_threshold:
                     self._need_recharge = True
+                    self._emit("LOW_ENERGY",
+                               message=f"机器人储能 {self.robot.soc:.1f}% 低于阈值 "
+                                       f"{s.low_energy_threshold:.0f}%，准备返基站（仿真数据）")
                 if self._need_recharge:
                     self._enter("RETURN", message="电量偏低，返回基站（仿真数据）")
                 else:
@@ -402,6 +449,8 @@ class SimulationEngine:
         s = self.scene
         p_bat = s.power_kw * (1 - s.transfer_loss)
         for i, vid in enumerate(self._active_batch):
+            if i >= len(self.channels):
+                break
             ch = self.channels[i]
             v = self.vehicles[vid]
             e_need = (s.target_soc - v["soc"]) / 100 * s.vehicle_cap_kwh
@@ -415,7 +464,17 @@ class SimulationEngine:
             t = self._find_task_by_vehicle(vid)
             if t:
                 t.status = "CHARGING"
+                t.channel = i + 1       # 跳过车辆后通道号重排，任务侧同步
                 t.updated_at = now_iso()
+
+    def _reset_channels(self):
+        for ch in self.channels:
+            ch.state = "EMPTY"
+            ch.vehicle_id = None
+            ch.e_need = 0.0
+            ch.t_total = 0.0
+            ch.t_elapsed = 0.0
+            ch.progress = 0.0
 
     def _find_task_by_vehicle(self, vid: str) -> Optional[Task]:
         for t in reversed(self.tasks):

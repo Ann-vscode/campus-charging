@@ -1,0 +1,134 @@
+"""R5.2 自动对接抽象（正常 / 重试 / 跳过）自动化测试。
+
+覆盖：
+- 三态判定的纯逻辑：到位即 NORMAL、离线/过期逐车 SKIP、未到位且有重试余量 RETRY、重试用尽 SKIP
+- 引擎集成：正常批 5 路充电；车辆中途离线 → 该车 DOCK_FAIL + 任务 FAILED，其余 4 路照常充电
+- 引擎集成：永不站位 → 先 RETRY 再 SKIP，通道全部释放
+全部为仿真数据，不依赖 ROS 2。
+"""
+import pytest
+
+from backend import docking
+from backend.engine import SimulationEngine
+
+
+def veh(vid: str, **kw) -> dict:
+    base = {"online": True, "stale": False, "status": "SELECTED",
+            "x": 70.0, "y": 10.0, "soc": 20.0}
+    base.update(kw)
+    return base
+
+
+def run_until(engine: SimulationEngine, cond, max_ticks: int = 400) -> bool:
+    for _ in range(max_ticks):
+        engine.tick()
+        if cond(engine):
+            return True
+    return False
+
+
+class TestPolicy:
+    def test_normal_when_robot_at_anchor(self):
+        vehicles = {f"V{i}": veh(f"V{i}") for i in range(5)}
+        v = docking.evaluate(list(vehicles), vehicles, (70.0, 10.0), (70.0, 10.0))
+        assert v.outcome == docking.NORMAL
+        assert len(v.dockable) == 5
+        assert not v.skipped
+
+    def test_partial_skips_keep_others_dockable(self):
+        vehicles = {f"V{i}": veh(f"V{i}") for i in range(5)}
+        vehicles["V1"] = veh("V1", online=False, status="OFFLINE")
+        vehicles["V3"] = veh("V3", stale=True, status="STALE")
+        v = docking.evaluate(list(vehicles), vehicles, (70.0, 10.0), (70.0, 10.0))
+        assert v.outcome == docking.NORMAL
+        assert v.skipped == ["V1", "V3"]
+        assert v.dockable == ["V0", "V2", "V4"]
+
+    def test_retry_then_skip(self):
+        vehicles = {f"V{i}": veh(f"V{i}") for i in range(5)}
+        first = docking.evaluate(list(vehicles), vehicles, (90.0, 10.0), (70.0, 10.0), attempts=0)
+        assert first.outcome == docking.RETRY
+        assert first.dockable == [] and first.skipped == []
+        second = docking.evaluate(list(vehicles), vehicles, (90.0, 10.0), (70.0, 10.0), attempts=1)
+        assert second.outcome == docking.SKIP
+        assert second.skipped == sorted(second.skipped) and len(second.skipped) == 5
+
+    def test_tolerance_boundary(self):
+        vehicles = {f"V{i}": veh(f"V{i}") for i in range(3)}
+        inside = docking.TOLERANCE_SCENE - 0.05
+        outside = docking.TOLERANCE_SCENE + 0.05
+        ok = docking.evaluate(list(vehicles), vehicles, (70.0 + inside, 10.0), (70.0, 10.0))
+        assert ok.outcome == docking.NORMAL
+        far = docking.evaluate(list(vehicles), vehicles, (70.0 + outside, 10.0), (70.0, 10.0))
+        assert far.outcome == docking.RETRY
+
+    def test_all_offline_is_skip(self):
+        vehicles = {f"V{i}": veh(f"V{i}", online=False, status="OFFLINE") for i in range(2)}
+        v = docking.evaluate(list(vehicles), vehicles, (70.0, 10.0), (70.0, 10.0))
+        assert v.outcome == docking.SKIP
+        assert v.skipped == ["V0", "V1"] and not v.dockable
+
+    def test_empty_batch(self):
+        v = docking.evaluate([], {}, (0, 0), (0, 0))
+        assert v.outcome == docking.SKIP
+        assert not v.dockable
+
+    @pytest.mark.parametrize("state,expected", [
+        ({"online": True, "stale": False, "status": "SELECTED"}, True),
+        ({"online": True, "stale": True, "status": "PARKED"}, False),
+        ({"online": False, "stale": False, "status": "PARKED"}, False),
+        ({"online": True, "stale": False, "status": "OFFLINE"}, False),
+        ({"online": True, "stale": False, "status": "STALE"}, False),
+    ])
+    def test_is_available(self, state, expected):
+        assert docking.is_available(state) is expected
+
+
+class TestEngineIntegration:
+    def test_batch_docks_normally(self):
+        e = SimulationEngine()
+        e.start(speed=1)
+        assert run_until(e, lambda en: any(ch.state == "CHARGING" for ch in en.channels))
+        assert e._last_docking["outcome"] == docking.NORMAL
+        assert len(e._last_docking["dockable"]) == 5
+        docks = [ev for ev in e.events if ev["type"] == "DOCK_OK"]
+        assert len(docks) >= 5
+        assert all(ch.state == "CHARGING" for ch in e.channels)
+
+    def test_offline_vehicle_is_skipped_others_charge(self):
+        e = SimulationEngine()
+        e.start(speed=1)
+        assert run_until(e, lambda en: bool(en.tasks))
+        vid = e.tasks[0].vehicle_id
+        e.vehicles[vid]["online"] = False
+        e.vehicles[vid]["status"] = "OFFLINE"
+
+        assert run_until(e, lambda en: any(ch.state == "CHARGING" for ch in en.channels))
+        assert e._last_docking["outcome"] == docking.NORMAL
+        assert vid in e._last_docking["skipped"]
+
+        task = next(t for t in e.tasks if t.vehicle_id == vid)
+        assert task.status == "FAILED"
+        assert "DOCK_FAIL" in {ev["type"] for ev in e.events}
+
+        charging = [ch for ch in e.channels if ch.state == "CHARGING"]
+        assert len(charging) == 4
+        assert vid not in {ch.vehicle_id for ch in charging}
+        # 跳过车辆后通道号重排：任务 side 与实际通道一致
+        for ch in charging:
+            t = next(t for t in e.tasks if t.vehicle_id == ch.vehicle_id)
+            assert t.channel == e.channels.index(ch) + 1
+
+    def test_never_arrives_retries_then_skips_batch(self):
+        e = SimulationEngine()
+        e.start(speed=1)
+        assert run_until(e, lambda en: bool(en.tasks))
+        e._dock_anchor = (9999.0, 9999.0)      # 对接点拉远，机器人永远到不了
+
+        assert run_until(e, lambda en: en._last_docking is not None
+                         and en._last_docking["outcome"] == docking.SKIP, 400)
+        history = [h["outcome"] for h in e._dock_history]
+        assert "RETRY" in history and "SKIP" in history
+        assert "DOCK_FAIL" in {ev["type"] for ev in e.events}
+        assert all(ch.state == "EMPTY" for ch in e.channels)
+        assert all(t.status == "FAILED" for t in e.tasks)

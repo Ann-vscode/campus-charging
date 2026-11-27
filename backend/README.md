@@ -39,6 +39,22 @@ ROBOT_SOURCE=ros2 uvicorn backend.main:app --host 0.0.0.0 --port 8000
 - `gz model -m web_obs_1 -p` → `7 2.6 0.3 0 -0 0`，确认方块真进了 world（单位换算正确）
 - 目标点执行完毕后 `status=IDLE`、停在 B 区附近 `(71.0, 11.2)`
 
+## R5.2 自动对接抽象（`docking.py`）
+
+对接按 `docs/project_scope.md` §1.3 抽象为标准接口，**不建模机械插拔失败**；`docking.evaluate()` 只判定平台侧处置：
+
+| 结果 | 触发条件 | 事件 | 任务 | 通道 |
+|------|----------|------|------|------|
+| `NORMAL` | 机器人到对接点偏差 ≤ 0.35 m，且车辆在线 | `DOCK_OK` | `DOCKING→CHARGING` | 占用 |
+| `RETRY` | 未到位、且重试次数 < 1 | 无（契约无此类型） | 保持 | 不占 |
+| `SKIP` | 车辆 `OFFLINE`/`STALE`，或重试用尽 | `DOCK_FAIL` | `FAILED` | 保持 `EMPTY` |
+
+- 对接点 = 本批第一辆车的车位；坐标系与引擎一致为**场景单位（分米）**，容差 `TOLERANCE_SCENE = 3.5`。
+- 跳过车辆后，剩余车辆重新绑定 `CH1..CHn`，任务 `channel` 字段同步重排；整批跳过则清空批次、回 `IDLE`。
+- 重试/跳过判定历史留在 `engine._dock_history`（最多 50 条），供验收取证。
+- 测试：`python3 -m pytest tests/test_r52_docking.py -q`（14 项）。
+- **已知限制**：真链路（`ROBOT_SOURCE=ros2`）下仍用引擎内部坐标判到位，尚未改为 `/odom` 实际位姿——属 R5.2 剩余项。
+
 ## 启动
 ```bash
 # 依赖（隔离环境）
