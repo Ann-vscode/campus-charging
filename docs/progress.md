@@ -21,6 +21,8 @@
 
 > 2026-11-27 验证（P4 前端）：`npm run build`（tsc --noEmit + vite build）PASS；无头浏览器 CDP 实测「启动系统 → 点击地图放置临时路障 → 导出 CSV/JSON」全链路通过——地图点击场景坐标 (60,25) 回传 (59.9,24.9)（误差 0.1 m，仅点位取整）、地图渲染 1 个临时路障、两条事件（障碍检测/触发重规划）带真实坐标、CSV（UTF-8 BOM，10 列，含「数据性质=仿真模式·模拟车辆数据」）与 JSON（meta+events，可被解析）均落地成功；截图 `D:\WSL\r43_ui.png`、`r43_ui_events.png`。**口径边界：前端仍跑内置 Mock，尚未接入真实后端/ROS 2（属 R5.1）；界面「临时路障」是 Mock 事件 + 图形，不代表导航器真实重规划。**
 
+> 「点图放路障」有两套，别混为一谈（2026-11-27 澄清）：① **`robot_sim/scripts/goal_panel.py`（2026-11-20 已实现，真实链路）**——tkinter 面板小地图左键点击 → `/spawn_entity` 在 Gazebo 生成 0.5×0.5×0.6 m 方块 → Nav2 costmap 吃到 → 真实绕行；含右键撤销/清除全部、0.8 m 离车校验、0.65 m 间距校验、0.35 s 去抖、`/tmp/goal_panel.pid` 单实例锁、3 m 雷达虚线圈，实测终点误差 0.182 m / 最小间隙 0.93 m / 路径 5.1 m，见 `robot_sim/README.md` §2.3 与 `results/figs/ui_obstacle_demo.gif|png`。② **网页地图（2026-11-27 新增，Mock 链路）**——只在前端 Mock 状态里加图形与 `OBSTACLE_DETECTED`/`REPLAN_TRIGGERED` 事件，**不调用 `/spawn_entity`、不驱动 Nav2**，属 R4.3「路障」验收的前端侧实现。两套不要互相替代，答辩按对象区分措辞。
+
 > 契约基线：`contracts/api.md` v1.0.0、`telemetry.json`、`state_machines.md`、`simulation_params.md` 已冻结。
 > 变更须走 `[CONTRACT]` 变更 PR + 三轨评审（见 AGENTS.md）。
 
